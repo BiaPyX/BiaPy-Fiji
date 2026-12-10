@@ -88,7 +88,8 @@ model to an image open in Fiji; `Plugins > BiaPy > Run BiaPy` is the main window
   the buttons. Step 1, the device and Apply are disabled while a model is described or runs, and the image while it is
   applied; Cancel stops it (`PythonBridge.cancel` also stops a
   command waiting for the server, e.g. behind a zoo search). Selecting a zoo model stops a search still running.
-- Step 1, the model, in two tabs: "Checkpoint file" (a `.pth`; `.safetensors` have no configuration) or "BioImage
+- Step 1, the model, in two tabs: "Checkpoint file" (a `.pth`; `.safetensors` have no configuration; also dropped on
+  the field from the file browser) or "BioImage
   Model Zoo", a zoo model chosen in
   `gui/ZooModelsDialog` (the search of every workflow and dimensions, grouped by workflow, dimensions and channels;
   kept for the Fiji session). The list of models is `gui/ModelList`, shared with the wizard's zoo model question.
@@ -210,6 +211,8 @@ Use the scratchpad for everything. Environment details are in the auto-memory (`
 - `InstanceFlowHarness <shots dir> <raw 2D images> <instance masks> <yaml dir>`: instance representation question.
 - `gui.PointsPreviewCheck` (no Python): point size answers and the targets drawn.
 - `gui.ResultsBoxCheck` (no Python): metrics of the results box (training log and `test_results_metrics.csv`).
+- `gui.FileDropCheck` (no Python): files dropped on path fields (`UiUtils.acceptFileDrops`): a file list, a
+  `text/uri-list` (Linux, `file:///` and `file://host/`), text, copy/cut, a disabled field, folder fields.
 - `gui.ApplyModelHarness <shots dir> <2D instance seg .pth> <2D 1-channel image> <results/<job> of a 3D detection test>
   <results/<job> of a classification test> <dir>`: "Apply model" with images in ImageJ's batch mode (loading, raw
   output and instances, a stack slice by slice, an RGB image refused, points and class tables). It writes `.npy`
@@ -243,6 +246,10 @@ version) and on PRs touching `env/`.
 
 ## Conventions
 
+- Path fields (Apply model's checkpoint, the wizard's checkpoint and data folders, Run BiaPy's configuration and output
+  folder) take a file dropped from the system's file browser: `UiUtils.acceptFileDrops`, the same as their Browse
+  button. It takes a file list and a `text/uri-list` (some Linux file managers), and hands text to the field's own
+  handler.
 - The user commits and pushes; don't commit unless asked.
 - Comments explain why, not history.
 - User-visible text is in American English, as BiaPy's (analyze, normalize, color, center, labeled, gray, canceled).

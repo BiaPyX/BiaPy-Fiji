@@ -228,8 +228,10 @@ public class ApplyModelPanel extends JPanel {
 			modelChanged();
 		});
 		checkpoint.addActionListener(e -> modelChanged());
-		checkpoint.setToolTipText("A .pth checkpoint of BiaPy (in the 'checkpoints' folder of a training run). The "
-				+ ".safetensors ones don't hold the configuration the model needs");
+		// Any file is taken: a wrong one (e.g. .safetensors) gets describe's message, as if chosen with Browse
+		UiUtils.acceptFileDrops(checkpoint, false, f -> modelChanged());
+		checkpoint.setToolTipText("A .pth checkpoint of BiaPy (in the 'checkpoints' folder of a training run): drop it "
+				+ "here or use Browse. The .safetensors ones don't hold the configuration the model needs");
 		zooModel.setEditable(false);
 		zooModel.setToolTipText("The nickname of the model, chosen with 'Find models'");
 		find = UiUtils.secondaryButton("Find models", "Look for pretrained models of the BioImage Model Zoo that BiaPy can use");
@@ -241,7 +243,7 @@ public class ApplyModelPanel extends JPanel {
 		keep.setOpaque(false);
 		keep.setFont(keep.getFont().deriveFont(Font.PLAIN, 12f));
 		showKeep(null);
-		JLabel hint = note("A model trained with BiaPy: the .pth file in the 'checkpoints' folder of its training.");
+		JLabel hint = note("A model trained with BiaPy: drop or browse the .pth file in the 'checkpoints' folder of its training.");
 		hint.setBorder(BorderFactory.createEmptyBorder(4, 2, 0, 0));
 		source.addTab("Checkpoint file", tab(sourceRow(checkpoint, browse), hint));
 		source.addTab("BioImage Model Zoo", tab(sourceRow(zooModel, find), keep));

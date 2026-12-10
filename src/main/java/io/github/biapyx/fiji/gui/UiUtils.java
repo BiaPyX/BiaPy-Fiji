@@ -7,11 +7,17 @@ import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.datatransfer.Clipboard;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.Transferable;
 import java.io.File;
 import java.net.URI;
+import java.util.List;
+import java.util.function.Consumer;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JEditorPane;
 import javax.swing.JFileChooser;
@@ -19,7 +25,9 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import javax.swing.TransferHandler;
 import javax.swing.event.HyperlinkEvent;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.text.html.HTMLEditorKit;
@@ -223,6 +231,97 @@ public final class UiUtils {
 		if (fc.showOpenDialog(parent) != JFileChooser.APPROVE_OPTION) return null;
 		remember(fc.getSelectedFile());
 		return fc.getSelectedFile();
+	}
+
+	/** How some Linux file managers send dropped files (a list of file:// URIs, one per line), instead of a file list. */
+	private static final DataFlavor URI_LIST = uriListFlavor();
+
+	private static DataFlavor uriListFlavor() {
+		try {
+			return new DataFlavor("text/uri-list;class=java.lang.String");
+		} catch (ClassNotFoundException e) {
+			return null;
+		}
+	}
+
+	/**
+	 * Lets a path field take a file dropped from the system's file browser, as if chosen with its Browse button: the
+	 * field shows its path, Browse opens there next time, and {@code onDrop} runs (may be null). Typing, paste and text
+	 * dropped keep working: they go to the field's own handler. Nothing is dropped while the field is disabled.
+	 *
+	 * @param folder whether the field takes a folder: a file dropped gives its folder.
+	 */
+	public static void acceptFileDrops(JTextField field, boolean folder, Consumer<File> onDrop) {
+		TransferHandler text = field.getTransferHandler();
+		field.setTransferHandler(new TransferHandler() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public boolean canImport(TransferSupport s) {
+				if (!field.isEnabled()) return false;
+				if (!isFileDrop(s)) return text != null && text.canImport(s);
+				// A copy: a move would let some file browsers delete the file once dropped
+				if (s.isDrop() && (s.getSourceDropActions() & COPY) != 0) s.setDropAction(COPY);
+				return true;
+			}
+
+			@Override
+			public boolean importData(TransferSupport s) {
+				if (!field.isEnabled()) return false;
+				if (!isFileDrop(s)) return text != null && text.importData(s);
+				File f = droppedFile(s.getTransferable());
+				if (f == null) return false;
+				if (folder && !f.isDirectory() && f.getParentFile() != null) f = f.getParentFile();
+				field.setText(f.getAbsolutePath());
+				remember(f);
+				if (onDrop != null) onDrop.accept(f);
+				return true;
+			}
+
+			// Copy, cut and dragging text out of the field: the field's own handler
+			@Override
+			public int getSourceActions(JComponent c) {
+				return text == null ? NONE : text.getSourceActions(c);
+			}
+
+			@Override
+			public void exportAsDrag(JComponent c, java.awt.event.InputEvent e, int action) {
+				if (text != null) text.exportAsDrag(c, e, action);
+			}
+
+			@Override
+			public void exportToClipboard(JComponent c, Clipboard clip, int action) {
+				if (text != null) text.exportToClipboard(c, clip, action);
+			}
+		});
+	}
+
+	private static boolean isFileDrop(TransferHandler.TransferSupport s) {
+		return s.isDataFlavorSupported(DataFlavor.javaFileListFlavor)
+				|| (URI_LIST != null && s.isDataFlavorSupported(URI_LIST));
+	}
+
+	/** The first file dropped, or null if it can't be read. */
+	static File droppedFile(Transferable t) {
+		try {
+			if (t.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+				List<?> files = (List<?>) t.getTransferData(DataFlavor.javaFileListFlavor);
+				if (!files.isEmpty()) return (File) files.get(0);
+			}
+			if (URI_LIST != null && t.isDataFlavorSupported(URI_LIST)) {
+				for (String line : ((String) t.getTransferData(URI_LIST)).split("\r?\n")) {
+					line = line.trim();
+					if (line.isEmpty() || line.startsWith("#")) continue;
+					URI uri = new URI(line);
+					// file://<host>/path (some file managers name the computer): File(URI) refuses a host
+					if ("file".equals(uri.getScheme()))
+						return uri.getAuthority() == null ? new File(uri) : new File(uri.getPath());
+				}
+			}
+		} catch (Exception e) {
+			// Not a file the field can take (e.g. a remote location): the drop is refused
+		}
+		return null;
 	}
 
 	/**

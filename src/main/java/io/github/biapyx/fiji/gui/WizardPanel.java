@@ -1020,6 +1020,7 @@ public class WizardPanel extends JPanel {
 		};
 		refresh.run();
 		field.getDocument().addDocumentListener(new SimpleDocListener(refresh));
+		UiUtils.acceptFileDrops(field, true, null);
 		browse.addActionListener(e -> {
 			File f = UiUtils.chooseDirectory(this, field.getText());
 			if (f != null) field.setText(f.getAbsolutePath());
@@ -1085,6 +1086,10 @@ public class WizardPanel extends JPanel {
 				}
 			});
 			row.add(browse, BorderLayout.EAST);
+			UiUtils.acceptFileDrops(field, false, f -> {
+				model.setModel(q.index, f.getAbsolutePath());
+				rebuildToc();
+			});
 		} else {
 			// The model chosen, shown as text: it is chosen from the list below
 			currentTextField = null;

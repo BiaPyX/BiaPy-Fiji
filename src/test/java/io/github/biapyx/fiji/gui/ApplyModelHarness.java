@@ -75,11 +75,9 @@ public class ApplyModelHarness {
 			for (int i = 0; i < d.getItemCount(); i++) if (d.getItemAt(i).toString().startsWith("GPU " + gpu + " ")) d.setSelectedIndex(i);
 		});
 		// Step 1: the checkpoint is described as soon as it is chosen and the outputs of its workflow are offered; it is
-		// loaded on the device when it is applied
-		edt(() -> {
-			((JTextField) get("checkpoint")).setText(a[1]);
-			((JTextField) get("checkpoint")).postActionEvent();
-		});
+		// loaded on the device when it is applied. It is dropped on the field, as from the system's file browser
+		edt(() -> check(FileDropCheck.drop((JTextField) get("checkpoint"), FileDropCheck.files(new File(a[1]))),
+				"the checkpoint dropped on the field"));
 		waitIdle();
 		JsonObject info = (JsonObject) get("loadedInfo");
 		check(info != null && "INSTANCE_SEG".equals(info.get("workflow").getAsString()), "the model is read: " + info);

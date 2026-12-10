@@ -98,6 +98,8 @@ public class RunPanel extends JPanel {
 			if (f != null) outputField.setText(f.getAbsolutePath());
 			updateFinalDir();
 		}));
+		UiUtils.acceptFileDrops(configField, false, f -> setConfigFile(f, false));
+		UiUtils.acceptFileDrops(outputField, true, f -> updateFinalDir());
 		addRow(form, c, 2, "Job name:", jobName, null);
 		addRow(form, c, 3, "Device:", device, null);
 		gpuBoxes.setOpaque(false);
