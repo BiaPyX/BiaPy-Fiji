@@ -393,7 +393,7 @@ public class ApplyModelPanel extends JPanel {
 		if (m.equals(loaded) && gpu.equals(loadedDevice) && !(fetch && zooSelected() && keep.isSelected())) return;
 		busy((fetch ? "Downloading" : "Loading") + " the model '" + modelName() + "'"
 				+ (fetch ? "" : " on " + ModelApplier.deviceName(gpu)) + " . . .");
-		downloadStart = 0;
+		progressStart = 0;
 		JsonObject info = ModelApplier.load(running, m, gpu, zooSelected() && keep.isSelected(), log(m));
 		loaded = m;
 		loadedDevice = gpu;
@@ -690,7 +690,9 @@ public class ApplyModelPanel extends JPanel {
 			load(m);
 			// The outputs were just shown: the defaults are taken, as the checkboxes are
 			List<String> wanted = keys.isEmpty() ? ModelApplier.defaultOutputs(info) : keys;
-			ModelApplier.Results results = ModelApplier.apply(running, imp, info, loaded, loadedDevice, wanted, this::busy);
+			progressStart = 0;
+			ModelApplier.Results results = ModelApplier.apply(running, imp, info, loaded, loadedDevice, wanted, this::busy,
+					(text, f) -> SwingUtilities.invokeLater(() -> showProgress(text, f)));
 			SwingUtilities.invokeLater(() -> {
 				results.show(imp);
 				ModelApplier.record(imp, m, wanted, loadedDevice, zooSelected() && keep.isSelected());
@@ -781,25 +783,34 @@ public class ApplyModelPanel extends JPanel {
 		});
 	}
 
-	/** When the download of the model started (ms), 0 before its first bytes. */
-	private volatile long downloadStart;
+	/** When the progress shown started (ms), 0 before its first report, and the fraction done then. */
+	private volatile long progressStart;
+	private double progressFrom;
 
 	/** The download of the zoo model: how much, of how much and about how long it still takes. */
 	private void showDownload(long done, long total) {
+		int percent = total > 0 ? (int) Math.min(100, done * 100 / total) : 0;
+		showProgress("Downloading '" + modelName() + "': " + (total > 0 ? percent + "% of " + megabytes(total) : megabytes(done)),
+				total > 0 ? (double) done / total : -1);
+	}
+
+	/** {@code text} in the progress bar at {@code fraction} (unknown if negative), with the time left at the pace so far. */
+	private void showProgress(String text, double fraction) {
 		long now = System.currentTimeMillis();
-		if (downloadStart == 0) downloadStart = now;
-		long elapsed = now - downloadStart;
+		if (progressStart == 0) {
+			progressStart = now;
+			progressFrom = Math.max(0, fraction);
+		}
+		long elapsed = now - progressStart;
 		String left = "";
-		if (done > 0 && total > done && elapsed > 2000) {
-			long seconds = (total - done) * elapsed / done / 1000;
+		if (fraction > progressFrom && fraction < 1 && elapsed > 2000) {
+			long seconds = (long) ((1 - fraction) * elapsed / (fraction - progressFrom) / 1000);
 			left = seconds < 60 ? ", about " + Math.max(5, (seconds + 4) / 5 * 5) + " s left"
 					: ", about " + (seconds + 30) / 60 + " min left";
 		}
-		int percent = total > 0 ? (int) Math.min(100, done * 100 / total) : 0;
-		busyBar.setIndeterminate(total <= 0);
-		busyBar.setValue(percent);
-		showStatus("Downloading '" + modelName() + "': " + (total > 0 ? percent + "% of " + megabytes(total) : megabytes(done))
-				+ left, true);
+		busyBar.setIndeterminate(fraction < 0);
+		busyBar.setValue((int) Math.round(Math.max(0, fraction) * 100));
+		showStatus(text.endsWith(" . . .") ? text.substring(0, text.length() - 6) + left + " . . ." : text + left, true);
 	}
 
 	/** What the bridge prints while it reads, downloads or loads the model {@code model}, shown in the window. */

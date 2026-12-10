@@ -35,6 +35,8 @@ import io.github.biapyx.fiji.BiaPyFiji;
 public class PythonBridge {
 
 	private static final String RESULT_PREFIX = "BIAPY_FIJI_RESULT:";
+	/** Prefix of the progress lines (biapy_fiji_bridge.PROGRESS_PREFIX): JSON with done, total and name. */
+	public static final String PROGRESS_PREFIX = "BIAPY_FIJI_PROGRESS:";
 	private static final String RES = "/biapy/python/";
 	private static final String[] FILES = { "biapy_fiji_bridge.py", "biapy_compat.py", "biapy_run.py" };
 	/** Commands run by the server: the ones that need BiaPy imported (the model of "Apply model" stays loaded in it). */

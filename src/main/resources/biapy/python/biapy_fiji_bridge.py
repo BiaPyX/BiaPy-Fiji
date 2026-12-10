@@ -39,10 +39,13 @@ WARM_UP_MODULES = [
 ]
 
 
+_STDOUT = sys.stdout  # BiaPy.predict redirects sys.stdout while it runs
+
+
 def log(msg):
     # Not print(): once a model is loaded, BiaPy's print puts the time before each line, hiding the prefixes below
-    sys.stdout.write("{}\n".format(msg))
-    sys.stdout.flush()
+    _STDOUT.write("{}\n".format(msg))
+    _STDOUT.flush()
 
 
 def step(msg):
@@ -644,7 +647,8 @@ def cmd_apply_model(args):
     b = _model(args)
     is3d = b.cfg.PROBLEM.NDIM == "3D"
     result = {}
-    for key, data in predict(b, np.load(args["image"]), output=args["outputs"]).items():
+    outputs = predict(b, np.load(args["image"]), output=args["outputs"], progress=lambda d, t: progress(d, t, None))
+    for key, data in outputs.items():
         if isinstance(data, pd.DataFrame):
             result[key] = {"columns": [str(c) for c in data.columns],
                            "rows": data.astype(object).where(data.notna(), None).values.tolist()}

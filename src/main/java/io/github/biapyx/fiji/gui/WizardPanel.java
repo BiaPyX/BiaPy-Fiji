@@ -1201,8 +1201,9 @@ public class WizardPanel extends JPanel {
 				// The data check window shows the progress; without it (headless), the bottom bar
 				if (dialog != null) dialog.step(text);
 				else busyLabel.setText(abbreviate(text));
-			} else if (line.startsWith(PROGRESS_PREFIX)) {
-				JsonObject p = com.google.gson.JsonParser.parseString(line.substring(PROGRESS_PREFIX.length())).getAsJsonObject();
+			} else if (line.startsWith(PythonBridge.PROGRESS_PREFIX)) {
+				JsonObject p = com.google.gson.JsonParser.parseString(line.substring(PythonBridge.PROGRESS_PREFIX.length()))
+						.getAsJsonObject();
 				int done = p.get("done").getAsInt(), total = p.get("total").getAsInt();
 				String name = p.get("name").isJsonNull() ? null : p.get("name").getAsString();
 				if (dialog != null) dialog.progress(done, total, name, unit);
@@ -1278,8 +1279,6 @@ public class WizardPanel extends JPanel {
 
 	/** Prefix of the lines with the step the Python bridge is in (biapy_fiji_bridge.STEP_PREFIX). */
 	private static final String STEP_PREFIX = "BIAPY_FIJI_STEP:";
-	/** Prefix of the lines with the progress over the files (biapy_fiji_bridge.PROGRESS_PREFIX). */
-	private static final String PROGRESS_PREFIX = "BIAPY_FIJI_PROGRESS:";
 
 	/** Last preview of each phase ("TRAIN"/"TEST") and the folders it shows (keys "raw" and "target"). */
 	private final java.util.Map<String, JsonObject> previews = new java.util.HashMap<>();

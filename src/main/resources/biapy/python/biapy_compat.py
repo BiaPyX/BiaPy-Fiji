@@ -315,15 +315,33 @@ def predict(biapy, image, **kwargs):
     """BiaPy.predict (same arguments and result), with the fixes it needs."""
     import inspect
 
-    if needed(NEXT_RELEASE):
-        # A second predict() on the same instance failed in classification: the predictions of the previous one were
-        # kept
-        biapy.workflow.all_pred, biapy.workflow.all_gt, biapy.workflow.metrics_per_test_file = [], [], []
+    if not needed(NEXT_RELEASE):
+        return biapy.predict(image, **kwargs)
+    # A second predict() on the same instance failed in classification: the predictions of the previous one were
+    # kept
+    biapy.workflow.all_pred, biapy.workflow.all_gt, biapy.workflow.metrics_per_test_file = [], [], []
+    params = inspect.signature(biapy.predict).parameters
+    progress = kwargs.pop("progress", None) if "progress" not in params else None
+    if progress:
+        # No "progress" argument: counted with the tqdm of base_workflow, only used by the patches' prediction loops
+        import biapy.engine.base_workflow as base_workflow
+
+        def counted(steps, **_):
+            steps = list(steps)
+            for i, step in enumerate(steps):
+                yield step
+                progress(i + 1, len(steps))
+
+        tqdm, base_workflow.tqdm = base_workflow.tqdm, counted
+    try:
         # No "output" argument: the outputs are read from the files the test writes in the results folder of
         # load_workflow_from_model (cleared first, so it only has this image's)
-        if "output" in kwargs and "output" not in inspect.signature(biapy.predict).parameters:
+        if "output" in kwargs and "output" not in params:
             return _outputs_from_files(biapy, image, kwargs.pop("output"), **kwargs)
-    return biapy.predict(image, **kwargs)
+        return biapy.predict(image, **kwargs)
+    finally:
+        if progress:
+            base_workflow.tqdm = tqdm
 
 
 def _outputs_from_files(biapy, image, output, **kwargs):

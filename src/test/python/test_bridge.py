@@ -5,6 +5,7 @@ Needs a BiaPy with biapy.wizard in the Python running the tests:
     python -m pytest src/test/python/test_bridge.py
 """
 import glob
+import io
 import json
 import os
 import re
@@ -229,15 +230,20 @@ def test_apply_model_outputs(monkeypatch, tmp_path):
     labels = np.arange(20, dtype=np.int64).reshape(4, 5)
     asked = {}
 
-    def predict(img, output=None, **kw):  # a BiaPy whose predict() returns the outputs
+    def predict(img, output=None, progress=None, **kw):  # a BiaPy whose predict() returns the outputs
         asked["output"] = output
+        progress(1, 2)
+        progress(2, 2)
         return {"raw": np.ones((4, 5, 2), np.float32).T.copy().T, "final": labels, "post": 3, "points": points}
 
     cfg = SimpleNamespace(PROBLEM=SimpleNamespace(NDIM="2D", TYPE="INSTANCE_SEG"))
     monkeypatch.setattr(bridge, "_model", lambda args: SimpleNamespace(cfg=cfg, predict=predict))
     monkeypatch.setattr(biapy, "__version__", biapy_compat.NEXT_RELEASE)
+    out = io.StringIO()
+    monkeypatch.setattr(bridge, "_STDOUT", out)
     res = json.loads(json.dumps(bridge.cmd_apply_model({"image": image, "outputs": ["raw", "final"]})))
     assert asked["output"] == ["raw", "final"]
+    assert [json.loads(line[len(bridge.PROGRESS_PREFIX):])["done"] for line in out.getvalue().splitlines()] == [1, 2]
     raw, final = np.load(res["raw"]["npy"]), np.load(res["final"]["npy"])
     assert raw.shape == (1, 4, 5, 2) and raw.flags.c_contiguous  # (z, y, x, c), C order as Java reads it
     assert final.shape == (1, 4, 5, 1) and (final[0, ..., 0] == labels).all()
@@ -245,11 +251,17 @@ def test_apply_model_outputs(monkeypatch, tmp_path):
     assert res["points"]["columns"] == ["pred_id", "axis-0", "axis-1", "probability"]
     assert res["points"]["rows"] == [[1, 2.0, 3.0, None]]
 
-    # 3.7.3: predict() has no "output"; the outputs come from the folders of the test
+    # 3.7.3: predict() has no "output"; the outputs come from the folders of the test. No "progress": the steps of
+    # base_workflow's tqdm are counted
+    import biapy.engine.base_workflow as base_workflow
+
     results = tmp_path / "results"
+    tqdm = base_workflow.tqdm
 
     def old_predict(img, gt=None, return_prediction=True, verbose=False):
         assert not return_prediction
+        for _ in base_workflow.tqdm(range(3), leave=False):
+            pass
         if old.cfg.PROBLEM.TYPE == "DETECTION":
             os.makedirs(results / "per_image_local_max_check")
             points.to_csv(results / "per_image_local_max_check" / "in_memory_image_points.csv", index=False)
@@ -263,8 +275,11 @@ def test_apply_model_outputs(monkeypatch, tmp_path):
                           cfg=SimpleNamespace(PROBLEM=SimpleNamespace(NDIM="2D", TYPE="INSTANCE_SEG"),
                                               PATHS=SimpleNamespace(RESULT_DIR=SimpleNamespace(PATH=str(results)))))
     monkeypatch.setattr(biapy, "__version__", "3.7.3")
-    outs = biapy_compat.predict(old, np.zeros((4, 5, 1)), output=["raw", "final", "post"])
+    steps = []
+    outs = biapy_compat.predict(old, np.zeros((4, 5, 1)), output=["raw", "final", "post"],
+                                progress=lambda d, t: steps.append((d, t)))
     assert sorted(outs) == ["final", "raw"] and outs["raw"].shape == (4, 5, 2)
+    assert steps == [(1, 3), (2, 3), (3, 3)] and base_workflow.tqdm is tqdm
     assert (outs["final"][..., 0] == labels).all()
     old.cfg.PROBLEM.TYPE = "DETECTION"
     shutil.rmtree(results)

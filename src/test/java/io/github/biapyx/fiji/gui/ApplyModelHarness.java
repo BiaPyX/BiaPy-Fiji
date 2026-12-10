@@ -162,9 +162,12 @@ public class ApplyModelHarness {
 		// The download as it goes: how much and about how long it still takes
 		edt(() -> {
 			try {
-				Field f = ApplyModelPanel.class.getDeclaredField("downloadStart");
+				Field f = ApplyModelPanel.class.getDeclaredField("progressStart");
 				f.setAccessible(true);
 				f.set(p, System.currentTimeMillis() - 10000);
+				f = ApplyModelPanel.class.getDeclaredField("progressFrom");
+				f.setAccessible(true);
+				f.set(p, 0.0);
 				java.lang.reflect.Method m = ApplyModelPanel.class.getDeclaredMethod("showDownload", long.class, long.class);
 				m.setAccessible(true);
 				m.invoke(p, 50_000_000L, 200_000_000L);

@@ -97,6 +97,10 @@ model to an image open in Fiji; `Plugins > BiaPy > Run BiaPy` is the main window
   `bmz_search.CompatibilityCache` (`cache=`; `biapy_compat._CompatibilityCache` for 3.7.3): the checks of each model
   by nickname + `last_modified` + search, dropped when BiaPy's version or blacklist change. A repeated search takes
   ~1 s instead of ~40 s. Covers (scaled to the cards) and emoji are kept in `cache/covers` and `cache/emoji`.
+- Applying shows the patches predicted and the time left: core `predict(progress=)` (for 3.7.3,
+  `biapy_compat.predict` counts `base_workflow`'s tqdm), as the bridge's `progress()` lines; `ModelApplier.apply` makes
+  them a fraction of all the slices, shown by the panel's `showProgress` (shared with the download) or, in a macro, by
+  `IJ.showProgress`.
 - Step 4, the device: one entry per GPU of the environment check (`EnvMonitor`), Apple's GPU and the CPU; a single
   device (one image). Changing it does nothing until Apply.
 - Nothing is downloaded or loaded until Apply (user's request): choosing a model only describes it (bridge

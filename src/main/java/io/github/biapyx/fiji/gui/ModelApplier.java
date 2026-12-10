@@ -114,10 +114,11 @@ public final class ModelApplier {
 
 	/**
 	 * Applies the model loaded ({@link #load}, same {@code model} and {@code gpu}) to the image (each slice of it for a 2D
-	 * model, its current frame), collecting the outputs wanted ({@code keys}). {@code busy} gets what is being done.
+	 * model, its current frame), collecting the outputs wanted ({@code keys}). {@code busy} gets what is being done, and
+	 * {@code progress} the prediction's text and fraction done (of all the slices).
 	 */
 	static Results apply(PythonBridge bridge, ImagePlus imp, JsonObject info, String model, String gpu, List<String> keys,
-			Consumer<String> busy) throws Exception {
+			Consumer<String> busy, java.util.function.ObjDoubleConsumer<String> progress) throws Exception {
 		boolean is3d = "3D".equals(info.get("ndim").getAsString());
 		int[] slices;
 		if (is3d) {
@@ -133,9 +134,12 @@ public final class ModelApplier {
 		try {
 			for (int i = 0; i < slices.length; i++) {
 				String which = slices.length > 1 ? " (slice " + (i + 1) + " of " + slices.length + ")" : "";
-				busy.accept("Sending '" + imp.getTitle() + "'" + which + " to BiaPy . . .");
+				int slice = i;
+				// After the first slice the bar stays at the fraction done
+				Consumer<String> say = i == 0 ? busy : text -> progress.accept(text, (double) slice / slices.length);
+				say.accept("Sending '" + imp.getTitle() + "'" + which + " to BiaPy . . .");
 				writeNpy(npy, imp, slices[i], imp.getFrame());
-				busy.accept("BiaPy is predicting '" + imp.getTitle() + "'" + which + " . . .");
+				say.accept("BiaPy is predicting '" + imp.getTitle() + "'" + which + " . . .");
 				JsonObject args = new JsonObject();
 				args.addProperty("model", model);
 				if (gpu != null) args.addProperty("gpu", gpu);
@@ -144,7 +148,16 @@ public final class ModelApplier {
 				com.google.gson.JsonArray wanted = new com.google.gson.JsonArray();
 				for (String k : keys) wanted.add(k);
 				args.add("outputs", wanted);
-				results.collect(bridge.call("apply_model", args, null), slices[i]);
+				String name = "'" + imp.getTitle() + "'" + which;
+				results.collect(bridge.call("apply_model", args, line -> {
+					if (!line.startsWith(PythonBridge.PROGRESS_PREFIX)) return;
+					JsonObject p = com.google.gson.JsonParser.parseString(line.substring(PythonBridge.PROGRESS_PREFIX.length()))
+							.getAsJsonObject();
+					int done = p.get("done").getAsInt(), total = p.get("total").getAsInt();
+					double f = (slice + (double) done / total) / slices.length;
+					progress.accept(done < total ? "BiaPy is predicting " + name + ": " + Math.round(f * 100) + "%"
+							: "BiaPy is processing the prediction of " + name + " . . .", f);
+				}), slices[i]);
 			}
 		} finally {
 			npy.delete();
@@ -209,7 +222,12 @@ public final class ModelApplier {
 			status.accept("Loading the model '" + name + "' . . .");
 			JsonObject info = load(bridge, model, gpu, keep && !model.endsWith(".pth"), status);
 			check(imp, info, name);
-			Results results = apply(bridge, imp, info, model, gpu, keys != null ? keys : defaultOutputs(info), status);
+			Results results = apply(bridge, imp, info, model, gpu, keys != null ? keys : defaultOutputs(info), status,
+					(text, f) -> {
+						IJ.showStatus(text);
+						IJ.showProgress(f);
+					});
+			IJ.showProgress(1.0);
 			SwingUtilities.invokeAndWait(() -> results.show(imp));
 			IJ.showStatus("");
 		} catch (Exception e) {
