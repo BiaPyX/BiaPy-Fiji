@@ -14,22 +14,31 @@
    "answers": [
     "2D images",
     "3D images (volumes or stacks of slices)",
-    "2D images, but I would like the results as a 3D volume"
+    "2D images that are the slices of a 3D volume, with the results put together as a volume",
+    "3D images, processed with a 2D model (e.g. a 2D Cellpose model of the BioImage Model Zoo)"
    ],
    "map": {
     "PROBLEM.NDIM": [
      "2D",
      "3D",
+     "2D",
      "2D"
     ],
-    "TEST.ANALIZE_2D_IMGS_AS_3D_STACK": [
+    "TEST.MODEL_2D_ON_3D.ENABLE": [
      false,
      false,
+     true,
      true
+    ],
+    "TEST.MODEL_2D_ON_3D.INPUT": [
+     -1,
+     -1,
+     "stacked_2d_images",
+     "volumes"
     ]
    },
    "visible": true,
-   "help": "<p> The purpose of this question is to determine the type of images you will use. This will help decide which deep learning model will be applied to process your images. The options are: </p> <ul> <li> <p><strong>2D images</strong>&nbsp;are considered those that can be represented as (x, y, channels). For example, (512, 1024, 2).</p> </li> <li> <p><strong>3D images</strong>&nbsp;are those that can be represented as (x, y, z, channels). For example, (400, 400, 50, 1).</p> </li> </ul> <p> The last option, &quot;2D images, but I would like the results as a 3D volume,&quot; refers to working with 2D images. After processing them with the deep learning model, the images will be combined in sequence to create a 3D stack. This option is useful if your 2D images together form a larger 3D volume. </p>"
+   "help": "<p> The purpose of this question is to determine the type of images you will use and whether the deep learning model works in 2D or 3D. The options are: </p> <ul> <li> <p><strong>2D images</strong>&nbsp;are those that can be represented as (x, y, channels). For example, (512, 1024, 2). A 2D model processes them.</p> </li> <li> <p><strong>3D images</strong>&nbsp;are those that can be represented as (x, y, z, channels). For example, (400, 400, 50, 1). A 3D model processes them.</p> </li> <li> <p><strong>2D images that are the slices of a 3D volume</strong>: a 2D model processes them, and in the test phase they are stacked, in file name order, into one volume. The results are a 3D volume (in the <i>as_3d_stack</i> folders), so its objects are labeled in 3D and filters along Z can be applied. All the test images must have the same size.</p> </li> <li> <p><strong>3D images, processed with a 2D model</strong>: the model is 2D, so it is trained (if it is) with 2D images, and in the test phase it is applied to the slices of your 3D test images. The results are 3D: e.g. the objects are labeled in 3D. Useful with the 2D models of the BioImage Model Zoo, such as Cellpose's, when no 3D model fits your data. A later question asks which slices the model sees. Not available for image classification.</p> </li> </ul>"
   },
   {
    "id": "Q2",
@@ -84,7 +93,7 @@
       "INSTANCE_SEG"
      ],
      [
-      "TEST.ANALIZE_2D_IMGS_AS_3D_STACK",
+      "TEST.MODEL_2D_ON_3D.ENABLE",
       false
      ]
     ],
@@ -404,7 +413,7 @@
    "id": "Q12",
    "section": 1,
    "toc": "Test data voxel size",
-   "text": "Your test images have no voxel size in their metadata. If you know it, please type it: it is used to compare the points detected with the ground truth ones.",
+   "text": "Your test images have no voxel size in their metadata. If you know it, please type it: see the help for what it is used for.",
    "type": "voxel_size",
    "answers": [],
    "map": {
@@ -412,35 +421,71 @@
    },
    "visible": false,
    "condition": {
-    "and_cond": [
-     [
-      "PROBLEM.NDIM",
-      "3D"
-     ],
-     [
-      "TRAIN.ENABLE",
-      false
-     ],
-     [
-      "PROBLEM.TYPE",
-      "DETECTION"
-     ],
-     [
-      "DATA.TEST.LOAD_GT",
-      true
-     ],
-     [
-      "CHECKED DATA.TEST.PATH",
-      1
-     ],
-     [
-      "UNCALIBRATED DATA.TEST.PATH",
-      true
-     ]
-    ],
-    "or_cond": []
+    "any_of": [
+     {
+      "and_cond": [
+       [
+        "PROBLEM.NDIM",
+        "3D"
+       ],
+       [
+        "TRAIN.ENABLE",
+        false
+       ],
+       [
+        "PROBLEM.TYPE",
+        "DETECTION"
+       ],
+       [
+        "DATA.TEST.LOAD_GT",
+        true
+       ],
+       [
+        "CHECKED DATA.TEST.PATH",
+        1
+       ],
+       [
+        "UNCALIBRATED DATA.TEST.PATH",
+        true
+       ]
+      ],
+      "or_cond": []
+     },
+     {
+      "and_cond": [
+       [
+        "TEST.MODEL_2D_ON_3D.ENABLE",
+        true
+       ],
+       [
+        "TEST.MODEL_2D_ON_3D.INPUT",
+        "volumes"
+       ],
+       [
+        "CHECKED DATA.TEST.PATH",
+        1
+       ],
+       [
+        "UNCALIBRATED DATA.TEST.PATH",
+        true
+       ]
+      ],
+      "or_cond": [
+       [
+        "PROBLEM.TYPE",
+        [
+         "SEMANTIC_SEG",
+         "INSTANCE_SEG",
+         "DETECTION",
+         "DENOISING",
+         "IMAGE_TO_IMAGE"
+        ]
+       ]
+      ]
+     }
+    ]
    },
-   "help": "<p>The test images checked have no voxel size (the size of a voxel along Z, Y and X) in their metadata. When the points detected are compared with the ground truth ones, their distances along Z are scaled by it: a point one slice away is farther than one pixel away in XY when the voxels are taller than wide.</p><p>You can usually find it in the microscope's acquisition settings, or in Fiji with <em>Image &gt; Properties...</em> on images that still have it. Only the proportion between Z and XY matters. If you don't know it, leave the fields empty: the voxels are then taken as cubes.</p>"
+   "help": "<p>The test images checked have no voxel size (the size of a voxel along Z, Y and X) in their metadata. It is used to:</p><ul><li><p>Compare the points detected with the ground truth ones: their distances along Z are scaled by it, so a point one slice away is farther than one pixel away in XY when the voxels are taller than wide.</p></li><li><p>Apply a 2D model to the XZ and YZ slices, if you choose it in the Model section: they are resized by it, so the model sees the objects with the proportions of the XY slices it was trained with.</p></li></ul><p>You can usually find it in the microscope's acquisition settings, or in Fiji with <em>Image &gt; Properties...</em> on images that still have it. Only the proportion between Z and XY matters. If you don't know it, leave the fields empty: the voxels are then taken as cubes.</p>"
   },
   {
    "id": "Q13",
@@ -510,7 +555,7 @@
     "MODEL.BMZ.SOURCE_MODEL_ID": ""
    },
    "visible": false,
-   "help": "<p> This question allows you to load a pre-trained model from an external source. Currently, BiaPy supports loading models from the <a href='https://bioimage.io/#/'>BioImage Model Zoo</a>. </p> <p> To search for all available models, click the 'Find models' button. This will start an online search, which requires an internet connection and may take several minutes. Once the process is complete, a list will appear below the question, displaying all the pre-trained models that can be used for the selected workflow and image dimensions. </p>",
+   "help": "<p> This question allows you to load a pre-trained model from an external source. Currently, BiaPy supports loading models from the <a href='https://bioimage.io/#/'>BioImage Model Zoo</a>. </p> <p> To search for all available models, click the 'Find models' button. This will start an online search, which requires an internet connection and may take several minutes. Once the process is complete, a list will appear below the question, displaying all the pre-trained models that can be used for the selected workflow and image dimensions. </p> <p> With 3D images, when the model is only used to predict, 2D models are also listed, after the 3D ones: BiaPy can apply them to the slices of your images. A 3D model may work better, as it sees the objects in 3D. Selecting a 2D model changes the 'Dimensions' answer to '3D images, processed with a 2D model'. </p>",
    "condition": {
     "or_cond": [
      [
@@ -546,6 +591,55 @@
   },
   {
    "id": "Q16",
+   "section": 2,
+   "toc": "2D model on 3D images",
+   "text": "How should the 2D model be applied to your 3D test images?",
+   "type": "choice",
+   "answers": [
+    "To each XY slice (faster)",
+    "To the XY, XZ and YZ slices, combining the three results (more consistent along Z, about 3 times slower)"
+   ],
+   "map": {
+    "TEST.MODEL_2D_ON_3D.PLANES": [
+     [
+      "xy"
+     ],
+     [
+      "xy",
+      "xz",
+      "yz"
+     ]
+    ]
+   },
+   "visible": false,
+   "condition": {
+    "and_cond": [
+     [
+      "TEST.MODEL_2D_ON_3D.ENABLE",
+      true
+     ],
+     [
+      "TEST.MODEL_2D_ON_3D.INPUT",
+      "volumes"
+     ]
+    ],
+    "or_cond": [
+     [
+      "PROBLEM.TYPE",
+      [
+       "SEMANTIC_SEG",
+       "INSTANCE_SEG",
+       "DETECTION",
+       "DENOISING",
+       "IMAGE_TO_IMAGE"
+      ]
+     ]
+    ]
+   },
+   "help": "<p> The 2D model sees one slice of the volume at a time: </p> <ul> <li> <p><strong>To each XY slice</strong>: the model predicts each XY slice of the volume, and the predictions are stacked back into a volume. The objects are then labeled in 3D (instance segmentation with Cellpose flows links the objects of consecutive slices).</p> </li> <li> <p><strong>To the XY, XZ and YZ slices</strong>: the model also predicts the slices along Z, and the three predictions are averaged. This gives smoother results along Z and, with Cellpose models, 3D flows that are followed in 3D, as Cellpose's own 3D mode. The XZ and YZ slices are resized by the voxel size of the test images, so the model sees the objects with the proportions of the XY slices.</p> </li> </ul>"
+  },
+  {
+   "id": "Q17",
    "section": 2,
    "toc": "Instance representation",
    "text": "How should the network represent the instances? The options shown suit the shape of the instances in your training masks.",
@@ -632,7 +726,7 @@
    "help": "<p>Instance segmentation networks do not predict the instances directly but an intermediate <strong>representation</strong> of them (e.g. their foreground and contours), from which the instances are built afterwards. Which one works best depends on the shape of the instances.</p><p>When the training masks were checked, the shape of their instances was measured (size, convexity, elongation, branching, how often they touch each other and whether they are star-convex, i.e. every point sees their center in a straight line). Only the representations that suit them are offered, and the recommended one is marked. The others are listed after them with the reason why they are not offered.</p><ul><li><strong>Foreground + contour</strong>: works for any shape, the contours separate touching instances.</li><li><strong>Foreground + central point</strong> / <strong>distance to the border</strong>: compact, roundish instances, marked by a single point or distance peak.</li><li><strong>Foreground + skeleton</strong>: elongated, thin or branched instances.</li><li><strong>StarDist</strong>: star-convex instances, e.g. nuclei, even when crowded.</li><li><strong>Cellpose</strong> flows: irregular, crowded cells.</li><li><strong>HoVer-Net</strong>: compact instances such as nuclei in histology images.</li><li><strong>Affinities</strong>: dense 3D instances that fill the volume, such as neurons in electron microscopy.</li></ul>"
   },
   {
-   "id": "Q17",
+   "id": "Q18",
    "section": 2,
    "toc": "Point size",
    "text": "How big should each point be when the model learns it? Every point of your annotations becomes a small disk (a ball in 3D) around it, the target the model learns to predict. Choose its radius (step 1) and, if you want, see it on your training images (step 2).",
@@ -659,7 +753,7 @@
    "help": "<p>To learn to detect points, the model is trained to predict a small disk around each annotated point (a ball in 3D images). This question sets its radius.</p><ul><li><p><strong>Automatic</strong>: a quarter of the distance between the closest points of your annotations, between 1 and 5 pixels, so that the disks of neighboring objects do not touch. That is why different datasets get different radii.</p></li><li><p><strong>Manual</strong>, a radius you type in pixels: bigger disks are easier to learn and tolerate annotations that are not exactly at the center of the objects, but the disks of neighboring objects may touch and their points merge. As a guide, use about a quarter of the size of your objects, and less than half the distance between the centers of the closest ones.</p></li></ul><p>In 3D images the points become balls, whose radius along Z can differ from the one in X and Y: the voxels of microscopy stacks are often taller than wide, so an object spans fewer slices than pixels. Automatically, or if you leave it empty, the radius along Z is the one in XY scaled by the voxel size (e.g. with voxels 4 times taller than wide, 4 pixels become 1 slice). 0 marks each point only in its own slice. As a guide, type about a quarter of the number of slices your objects span.</p><p><strong>Show the points</strong> draws the radius chosen on parts of some training images, as the model will learn it: the disks should cover the center of the objects without touching the ones of their neighbors. The summary of the configuration shows the radius used.</p>"
   },
   {
-   "id": "Q18",
+   "id": "Q19",
    "toc": "Training length",
    "text": "How long should the training be? Only the number of training steps changes: the model and the data are the same.",
    "type": "choice",

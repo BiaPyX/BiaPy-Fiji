@@ -132,7 +132,14 @@ model to an image open in Fiji; `Plugins > BiaPy > Run BiaPy` is the main window
   output: an image as a `.npy` next to the input, (z, y, x, c) in C order (`ModelApplier.readNpy`: uint8/bool 8-bit,
   uint16 16-bit, other numbers 32-bit), the detection points as a table (`columns`, `rows`) and the class as a value.
 - The image goes to Python as a `.npy` file, (z, y, x, c) or (y, x, c), keeping 8/16-bit types (BiaPy's normalization
-  depends on them). A 2D model on a stack is applied to each slice; only the current frame of a time series is used.
+  depends on them). Only the current frame of a time series is used. A 2D model on a stack: Step 3's "Apply the 2D
+  model to the stack" (shown for such images) chooses each slice separately (one `apply_model` per slice) or, by
+  default, the stack as a volume (one `apply_model` with `planes` ["xy"] or ["xy", "xz", "yz"], and `anisotropy` from
+  the image's calibration; core `predict(planes=, anisotropy=)`, `TEST.MODEL_2D_ON_3D`; outputs 3D). The choices are
+  the `planes` of `load_model`/`describe_model` (core `check_configuration.model_2d_on_3d_planes`; `[]` on 3.7.3 via
+  `biapy_compat.model_2d_on_3d_planes`, so slice by slice). Macro: `stack=slices|volume_xy|volume_xyz` (absent =
+  slices, as recorded macros did). `ZooModelsDialog.choose(..., stack, ...)` marks the 2D groups for a stack ("a 3D
+  model may work better").
 - Step 3, the outputs, depend on the workflow (`ApplyModelPanel.outputs`): `raw` (the model's output), `final`
   (instances, classes, points, class) and `post` (post-processed) when the model post-processes: the names of the
   core's `predict(output=...)`. Points go to
@@ -156,8 +163,19 @@ model to an image open in Fiji; `Plugins > BiaPy > Run BiaPy` is the main window
   training length). The data is checked before the model is chosen.
 - Voxel size (type `voxel_size`, answer `voxel_size <folder key>` = [z, y, x]): asked after a raw folder whose 3D
   images have no calibration (`n_calibrated` 0; `WizardModel.dataFacts` "UNCALIBRATED <key>", read by the conditions
-  but not sent). Training images when the job trains; test images only for test-only detection with ground truth (the
-  only case where BiaPy uses their spacing). Empty fields = unknown. 2D is not asked: only the Z/XY ratio is used.
+  but not sent). Training images when the job trains; test images only where BiaPy uses their spacing: test-only
+  detection with ground truth, and test volumes of a 2D model (used if XZ and YZ are chosen). Empty fields = unknown. 2D
+  is not asked: only the Z/XY ratio is used.
+- 2D models on 3D data (core `TEST.MODEL_2D_ON_3D`): the Dimensions question has four answers, 2D, 3D, 2D slices of a
+  volume (`INPUT` "stacked_2d_images") and 3D images with a 2D model (`INPUT` "volumes"); `PROBLEM.NDIM` stays "2D" in
+  the last two. With "volumes" the test folder is checked (`check_folder(..., test_input=)`) and previewed as 3D, and
+  its check is not reused from a training folder. The planes question ("2D model on 3D images", in Model, after
+  "Select model") is only for "volumes" and not super-resolution; the test voxel size (Data) is asked for any
+  uncalibrated "volumes" test folder, as the planes are chosen later. Conditions on `INPUT` also test `ENABLE` true:
+  an unset answer (-1) keeps a question's visibility. Tracking is not asked for either
+  answer. BiaPy 3.7.3 has no `MODEL_2D_ON_3D`: `biapy_compat` turns "stacked_2d_images" into
+  `TEST.ANALIZE_2D_IMGS_AS_3D_STACK` and refuses "volumes" (test folder check and configuration) asking to update
+  BiaPy; it detects the feature by `check_folder`'s `test_input`, as the dev checkout reports 3.7.3.
 - Point size (detection, training; type `point_size`): `detection_point_radius` / `detection_point_radius_z`, "auto" or
   a number (Z empty = "auto"). The core puts these answers into the fingerprints
   (`biapy.wizard.common.answers_into_fingerprints`). "Show the points" draws the radius on full-resolution crops of the
@@ -167,6 +185,12 @@ model to an image open in Fiji; `Plugins > BiaPy > Run BiaPy` is the main window
 - Answers longer than the answer area wrap (`WizardPanel.wrapIfLong`); keep details in the question text or help.
 - The zoo search gets `nchannels` (`WizardModel.dataChannels`, see below) and lists only models for that number of
   channels. Cellpose zoo models come in 1- and 3-channel versions.
+- "3D images" jobs that only predict (not classification nor tracking; `WizardModel.with2dModels`) also list 2D zoo
+  models (core `list_compatible_bmz_models(with_2d_models=True)`, entries with `model_2d_on_3d`), after the 3D ones,
+  grouped as "2D models, applied to the slices of your 3D images (a 3D model may work better)" (`ModelList`).
+  Selecting one switches Dimensions to "3D images, processed with a 2D model" without forgetting the data checks (the
+  test folder is read as 3D in both); a 3D model or a zoo model reset switches it back. `WizardModel.searchNdim` keeps
+  "3D" for the search meanwhile; answering Dimensions by hand ends it.
 - The zoo model question shows "Model selected:" (text, not editable), a centered "Find models" button, and the list of
   models with a search field (magnifier icon) at its top right. The search filters the models found on the Java side
   (`ModelList.matchesSearch`): words separated by spaces, all of which must be in the nickname, name or tags,
@@ -210,6 +234,8 @@ Use the scratchpad for everything. Environment details are in the auto-memory (`
   a few minutes), search "DINO cellpose", selection, and summary.
 - `WizardChannelsCheck` (no Python): channels from the training images, test images un-checked when they no longer
   match, zoo model reset when the data or the model source changes.
+- `WizardModel2dOn3dCheck` (no Python): the Dimensions answers of 2D models on 3D data, the planes, tracking and test
+  voxel size questions they show, the answers sent, and the Dimensions switch when a 2D zoo model is selected.
 - `DetectionFlowHarness <shots dir> <3D TIFs without calibration> <CSV points> <yaml dir>`: voxel size and point
   size questions (with "Show the points"), and the configuration they give.
 - `InstanceFlowHarness <shots dir> <raw 2D images> <instance masks> <yaml dir>`: instance representation question.
@@ -219,7 +245,7 @@ Use the scratchpad for everything. Environment details are in the auto-memory (`
   `text/uri-list` (Linux, `file:///` and `file://host/`), text, copy/cut, a disabled field, folder fields.
 - `gui.ApplyModelHarness <shots dir> <2D instance seg .pth> <2D 1-channel image> <results/<job> of a 3D detection test>
   <results/<job> of a classification test> <dir>`: "Apply model" with images in ImageJ's batch mode (loading, raw
-  output and instances, a stack slice by slice, an RGB image refused, points and class tables). It writes `.npy`
+  output and instances, a stack slice by slice and as a volume, an RGB image refused, points and class tables). It writes `.npy`
   files and TIFFs of the same images in `<dir>`: compare them in Python (`np.load` vs `tifffile`, axes moved to
   (z, y, x, c)); it also reads one back with `readNpy`. The detection and classification results folders come from
   `BiaPy(...).predict(image, return_prediction=False)` and are given to `Results` as `apply_model` returns them.

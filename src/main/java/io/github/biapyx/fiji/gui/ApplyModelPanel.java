@@ -24,6 +24,7 @@ import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
@@ -87,6 +88,10 @@ public class ApplyModelPanel extends JPanel {
 	private final JLabel imageInfo = note("");
 	private final JPanel outputsBox = new JPanel();
 	private final List<JCheckBox> outputChecks = new ArrayList<>();
+	/** A stack given to a 2D model: each slice on its own, or as a volume with one of the model's "planes". */
+	private final JComboBox<String> stackMode = new JComboBox<>();
+	private final JPanel stackRow = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 6, 0));
+	private JsonArray stackPlanes = new JsonArray();
 	private final JButton outputInfo = UiUtils.secondaryButton("Output info",
 			"What each output is, how to look at it in Fiji and how it was obtained");
 	private final JButton apply = UiUtils.primaryButton("Apply", "Apply the model to the image and open its results in Fiji");
@@ -117,7 +122,7 @@ public class ApplyModelPanel extends JPanel {
 		steps.add(Box.createVerticalStrut(12));
 		steps.add(step("Step 2: select the image", imageBox()));
 		steps.add(Box.createVerticalStrut(12));
-		steps.add(step("Step 3: select the outputs to open", outputsBox));
+		steps.add(step("Step 3: select the outputs to open", outputsStep()));
 		steps.add(Box.createVerticalStrut(12));
 		steps.add(step("Step 4: select the device", deviceBox()));
 		steps.add(Box.createVerticalStrut(12));
@@ -165,6 +170,47 @@ public class ApplyModelPanel extends JPanel {
 		return m != null && m.equals(described);
 	}
 
+	/** The outputs and, for a 2D model on a stack, how it is applied to the stack. */
+	private JPanel outputsStep() {
+		JPanel p = new JPanel(new BorderLayout(0, 6));
+		outputsBox.setOpaque(false);
+		stackRow.setOpaque(false);
+		JLabel l = new JLabel("Apply the 2D model to the stack:");
+		l.setToolTipText("As a volume, the results are 3D (e.g. objects labeled in 3D); see 'Output info'");
+		stackRow.add(l);
+		stackRow.add(stackMode);
+		stackRow.setVisible(false);
+		stackMode.addActionListener(e -> describeImage());
+		p.add(outputsBox, BorderLayout.CENTER);
+		p.add(stackRow, BorderLayout.SOUTH);
+		return p;
+	}
+
+	/** The planes the stack is predicted with as a volume, or null: each slice on its own. */
+	private JsonArray selectedPlanes() {
+		int i = stackMode.getSelectedIndex();
+		return stackRow.isVisible() && i > 0 ? stackPlanes.get(i - 1).getAsJsonArray() : null;
+	}
+
+	/** The stack choice of Step 3 is shown for a 2D model that can predict volumes, and an image with slices. */
+	private void updateStackRow() {
+		ImagePlus imp = selectedImage();
+		boolean show = stackPlanes.size() > 0 && imp != null && imp.getNSlices() > 1;
+		if (show == stackRow.isVisible()) return;
+		stackRow.setVisible(show);
+		fitHeight();
+	}
+
+	/** The window fits its content (e.g. from one to three rows of outputs), keeping its width. */
+	private void fitHeight() {
+		java.awt.Window w = SwingUtilities.getWindowAncestor(this);
+		if (w != null && w.isShowing()) {
+			int width = w.getWidth();
+			w.pack();
+			w.setSize(width, w.getHeight());
+		}
+	}
+
 	private JPanel infoBox() {
 		JPanel p = new JPanel(new BorderLayout(10, 0));
 		p.add(note("What each output is and how to look at it in Fiji."),
@@ -173,7 +219,7 @@ public class ApplyModelPanel extends JPanel {
 			List<String> keys = new ArrayList<>();
 			for (JCheckBox cb : outputChecks) if (cb.isSelected()) keys.add(cb.getActionCommand());
 			UiUtils.helpWindow(this, "Output info: " + WorkflowConfirmDialog.workflowName(loadedInfo.get("workflow").getAsString()),
-					outputsHtml(loadedInfo, keys, selectedImage()));
+					outputsHtml(loadedInfo, keys, selectedImage(), selectedPlanes()));
 		});
 		outputInfo.setEnabled(false);
 		p.add(outputInfo, BorderLayout.EAST);
@@ -235,7 +281,8 @@ public class ApplyModelPanel extends JPanel {
 		zooModel.setEditable(false);
 		zooModel.setToolTipText("The nickname of the model, chosen with 'Find models'");
 		find = UiUtils.secondaryButton("Find models", "Look for pretrained models of the BioImage Model Zoo that BiaPy can use");
-		find.addActionListener(e -> ZooModelsDialog.choose(SwingUtilities.getWindowAncestor(this), m -> {
+		find.addActionListener(e -> ZooModelsDialog.choose(SwingUtilities.getWindowAncestor(this),
+				selectedImage() != null && selectedImage().getNSlices() > 1, m -> {
 			zooEntry = m;
 			zooModel.setText(m.get("id").getAsString());
 			modelChanged();
@@ -451,6 +498,7 @@ public class ApplyModelPanel extends JPanel {
 
 	/** The image, and whether and how the model takes it. */
 	private void describeImage() {
+		updateStackRow();
 		ImagePlus imp = selectedImage();
 		String first, second, problem = null;
 		if (imp == null) {
@@ -466,7 +514,7 @@ public class ApplyModelPanel extends JPanel {
 				second = "Select a model to check that it can take this image.";
 			} else {
 				problem = problem(imp, loadedInfo);
-				String plan = plan(imp, loadedInfo);
+				String plan = plan(imp, loadedInfo, selectedPlanes());
 				second = problem != null ? problem : plan != null ? plan : "The model will be applied to the whole image.";
 			}
 		}
@@ -518,11 +566,13 @@ public class ApplyModelPanel extends JPanel {
 		return m == null ? "" : zooSelected() ? m : new File(m).getName();
 	}
 
-	/** What the model will be applied to, if not simply the whole image. */
-	private static String plan(ImagePlus imp, JsonObject info) {
+	/** What the model will be applied to, if not simply the whole image ({@code planes}: see selectedPlanes). */
+	private static String plan(ImagePlus imp, JsonObject info, JsonArray planes) {
 		List<String> notes = new ArrayList<>();
 		if ("2D".equals(info.get("ndim").getAsString()) && imp.getNSlices() > 1)
-			notes.add("The model is 2D: applied to each slice.");
+			notes.add(planes == null ? "The model is 2D: applied to each slice."
+					: planes.size() == 1 ? "The model is 2D: applied to the XY slices, as a volume."
+							: "The model is 2D: applied to the XY, XZ and YZ slices, combined as a volume.");
 		if (imp.getNFrames() > 1) notes.add("Only frame " + imp.getFrame() + " is used.");
 		return notes.isEmpty() ? null : String.join(" ", notes);
 	}
@@ -549,13 +599,15 @@ public class ApplyModelPanel extends JPanel {
 		outputInfo.setEnabled(info != null);
 		outputsBox.revalidate();
 		outputsBox.repaint();
-		// The window fits the outputs of the model (from one to three rows), keeping its width
-		java.awt.Window w = SwingUtilities.getWindowAncestor(this);
-		if (w != null && w.isShowing()) {
-			int width = w.getWidth();
-			w.pack();
-			w.setSize(width, w.getHeight());
-		}
+		// As a volume by default (the results are then 3D), with the XY slices (the fastest)
+		stackPlanes = info != null && info.has("planes") ? info.getAsJsonArray("planes") : new JsonArray();
+		stackMode.removeAllItems();
+		stackMode.addItem("Each slice separately");
+		for (JsonElement p : stackPlanes)
+			stackMode.addItem(p.getAsJsonArray().size() == 1 ? "As a volume: XY slices" : "As a volume: XY, XZ and YZ slices");
+		if (stackPlanes.size() > 0) stackMode.setSelectedIndex(1);
+		updateStackRow();
+		fitHeight();
 	}
 
 	///////////////////
@@ -563,9 +615,12 @@ public class ApplyModelPanel extends JPanel {
 	///////////////////
 	/**
 	 * What each output wanted ({@code keys}) is and how to look at it, and how the model is applied to {@code imp} (may
-	 * be null), for the model described by {@code info} (load_model).
+	 * be null), for the model described by {@code info} (load_model), applied to a stack with {@code planes} (see
+	 * selectedPlanes).
 	 */
-	static String outputsHtml(JsonObject info, List<String> keys, ImagePlus imp) {
+	static String outputsHtml(JsonObject info, List<String> keys, ImagePlus imp, JsonArray planes) {
+		boolean stack = imp != null && "2D".equals(info.get("ndim").getAsString()) && imp.getNSlices() > 1;
+		boolean volume = stack && planes != null;
 		String wf = info.get("workflow").getAsString();
 		String title = imp == null ? "&lt;image&gt;" : esc(imp.getTitle().replaceFirst("\\.[A-Za-z0-9]+$", ""));
 		String glasbey = " It is shown with the <i>glasbey on dark</i> lookup table (Image &gt; Lookup Tables): each ";
@@ -593,7 +648,8 @@ public class ApplyModelPanel extends JPanel {
 			case "INSTANCE_SEG raw":
 				sb.append("<li>").append(window).append(": the helper images the model predicts, from which the objects are ")
 						.append("built, one per channel (C slider):")
-						.append(WorkflowInfoDialog.channelList(info.getAsJsonArray("instance_outputs"))).append("</li>");
+						.append(WorkflowInfoDialog.channelList(volume ? withDepthFlow(info.getAsJsonArray("instance_outputs"), planes)
+								: info.getAsJsonArray("instance_outputs"))).append("</li>");
 				break;
 			case "INSTANCE_SEG final":
 			case "INSTANCE_SEG post":
@@ -610,7 +666,7 @@ public class ApplyModelPanel extends JPanel {
 			case "DETECTION final":
 				sb.append("<li><b>The points</b>, as a point selection on <i>").append(title).append("</i> (add it to the ")
 						.append("ROI Manager with T to keep it) and in the table <b>BiaPy points - ").append(title)
-						.append("</b> (X, Y").append("3D".equals(info.get("ndim").getAsString()) ? ", Z" : "")
+						.append("</b> (X, Y").append("3D".equals(info.get("ndim").getAsString()) || stack ? ", Z" : "")
 						.append(" in pixels and the probability of each). They are the peaks of the raw output above ")
 						.append(info.has("min_th") ? info.get("min_th").getAsString() : "a threshold")
 						.append(" and at least ")
@@ -634,9 +690,23 @@ public class ApplyModelPanel extends JPanel {
 		}
 		sb.append("</ul><h2>How the model is applied</h2><ul>");
 		sb.append("<li>Your image is normalized as the model expects, so you don't need to prepare it.</li>");
-		if (imp != null && "2D".equals(info.get("ndim").getAsString()) && imp.getNSlices() > 1)
+		if (stack && planes == null)
 			sb.append("<li>The model is 2D: each slice is predicted on its own and the results are stacked. The objects of ")
-					.append("one slice are not linked to those of the next: for 3D objects use a 3D model.</li>");
+					.append("one slice are not linked to those of the next: for 3D objects use a 3D model")
+					.append(info.has("planes") && info.getAsJsonArray("planes").size() > 0 ? ", or apply it 'As a volume' in Step 3" : "")
+					.append(".</li>");
+		else if (volume && planes.size() == 1)
+			sb.append("<li>The model is 2D: it predicts each XY slice and the predictions are put together as a volume, ")
+					.append("from which the results are built in 3D (e.g. the objects of consecutive slices are joined). ")
+					.append("A 3D model may work better, as it sees the objects in 3D.</li>");
+		else if (volume)
+			sb.append("<li>The model is 2D: it predicts the XY, XZ and YZ slices of the volume, and the three predictions ")
+					.append("are combined (averaged), from which the results are built in 3D. This is more consistent along ")
+					.append("Z than the XY slices alone, and about 3 times slower. The XZ and YZ slices are resized by the ")
+					.append("voxel size of your image (Image &gt; Properties), so the model sees the objects with the ")
+					.append("proportions of the XY slices").append(imp.getCalibration().scaled() ? "" : "; your image has no ")
+					.append(imp.getCalibration().scaled() ? "" : "calibration, so its voxels are taken as cubes")
+					.append(".</li>");
 		if (imp != null && imp.getNFrames() > 1)
 			sb.append("<li>Only the current frame is predicted: move to another frame and apply the model again.</li>");
 		sb.append("<li>The results keep the calibration of your image (its pixel size).</li>")
@@ -644,6 +714,22 @@ public class ApplyModelPanel extends JPanel {
 				.append("<h2>Need help?</h2><p>Post your questions in the <a href='").append(BiaPyFiji.URL_FORUM)
 				.append("'>image.sc forum</a> (tag <i>biapy</i>).</p>");
 		return sb.toString();
+	}
+
+	/** The raw channels of instance segmentation with the XZ and YZ slices: Cellpose flows get one along Z. */
+	private static JsonArray withDepthFlow(JsonArray outputs, JsonArray planes) {
+		if (planes.size() == 1) return outputs;
+		JsonArray out = new JsonArray();
+		for (JsonElement e : outputs) {
+			out.add(e);
+			if ("Gh".equals(e.getAsJsonObject().get("channel").getAsString())) {
+				JsonObject gz = new JsonObject();
+				gz.addProperty("channel", "Gz");
+				gz.addProperty("count", 1);
+				out.add(gz);
+			}
+		}
+		return out;
 	}
 
 	///////////////////
@@ -683,19 +769,25 @@ public class ApplyModelPanel extends JPanel {
 						+ "</html>", "Download and keep", "Cancel"))
 			return;
 		images.setEnabled(false);
+		boolean shown = isDescribed(m);
+		JsonArray chosen = selectedPlanes();
 		run(() -> {
 			JsonObject info = describe(m);
+			// A model described only now: Step 3's default
+			JsonArray planes = shown ? chosen
+					: imp.getNSlices() > 1 && info.has("planes") && info.getAsJsonArray("planes").size() > 0
+							? info.getAsJsonArray("planes").get(0).getAsJsonArray() : null;
 			String late = problem(imp, info, modelName());
 			if (late != null) throw new PythonBridge.BridgeException(late);
 			load(m);
 			// The outputs were just shown: the defaults are taken, as the checkboxes are
 			List<String> wanted = keys.isEmpty() ? ModelApplier.defaultOutputs(info) : keys;
 			progressStart = 0;
-			ModelApplier.Results results = ModelApplier.apply(running, imp, info, loaded, loadedDevice, wanted, this::busy,
+			ModelApplier.Results results = ModelApplier.apply(running, imp, info, loaded, loadedDevice, wanted, planes, this::busy,
 					(text, f) -> SwingUtilities.invokeLater(() -> showProgress(text, f)));
 			SwingUtilities.invokeLater(() -> {
 				results.show(imp);
-				ModelApplier.record(imp, m, wanted, loadedDevice, zooSelected() && keep.isSelected());
+				ModelApplier.record(imp, m, wanted, planes, loadedDevice, zooSelected() && keep.isSelected());
 			});
 			return info;
 		}, "Done: the results are open in Fiji.");
@@ -756,7 +848,7 @@ public class ApplyModelPanel extends JPanel {
 
 	/** While the model loads or is applied, it can't be changed: Step 1 and Apply are disabled. */
 	private void setControls(boolean enabled) {
-		for (java.awt.Component c : new java.awt.Component[] { apply, checkpoint, browse, find, device })
+		for (java.awt.Component c : new java.awt.Component[] { apply, checkpoint, browse, find, device, stackMode })
 			c.setEnabled(enabled);
 		source.setEnabledAt(zooSelected() ? CHECKPOINT : ZOO, enabled);
 		JsonObject d = loadedInfo != null && loadedInfo.has("download") && isDescribed(selectedModel())

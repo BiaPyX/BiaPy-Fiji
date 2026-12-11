@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 
 import javax.swing.SwingUtilities;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
@@ -113,13 +114,15 @@ public final class ModelApplier {
 	}
 
 	/**
-	 * Applies the model loaded ({@link #load}, same {@code model} and {@code gpu}) to the image (each slice of it for a 2D
-	 * model, its current frame), collecting the outputs wanted ({@code keys}). {@code busy} gets what is being done, and
-	 * {@code progress} the prediction's text and fraction done (of all the slices).
+	 * Applies the model loaded ({@link #load}, same {@code model} and {@code gpu}) to the image (its current frame),
+	 * collecting the outputs wanted ({@code keys}). A 2D model is applied to each slice of a stack, or with
+	 * {@code planes} (the load_model info's "planes") to the stack as a volume. {@code busy} gets what is being done,
+	 * and {@code progress} the prediction's text and fraction done (of all the slices).
 	 */
 	static Results apply(PythonBridge bridge, ImagePlus imp, JsonObject info, String model, String gpu, List<String> keys,
-			Consumer<String> busy, java.util.function.ObjDoubleConsumer<String> progress) throws Exception {
-		boolean is3d = "3D".equals(info.get("ndim").getAsString());
+			JsonArray planes, Consumer<String> busy, java.util.function.ObjDoubleConsumer<String> progress) throws Exception {
+		boolean volume = planes != null && imp.getNSlices() > 1;
+		boolean is3d = "3D".equals(info.get("ndim").getAsString()) || volume;
 		int[] slices;
 		if (is3d) {
 			slices = new int[] { 0 }; // all the slices together
@@ -148,6 +151,13 @@ public final class ModelApplier {
 				com.google.gson.JsonArray wanted = new com.google.gson.JsonArray();
 				for (String k : keys) wanted.add(k);
 				args.add("outputs", wanted);
+				if (volume) {
+					args.add("planes", planes);
+					// Z/XY voxel size, to resize the XZ and YZ slices; uncalibrated: cubes (BiaPy's default)
+					Calibration cal = imp.getCalibration();
+					if (cal.scaled() && cal.pixelDepth > 0 && cal.pixelWidth > 0)
+						args.addProperty("anisotropy", cal.pixelDepth / cal.pixelWidth);
+				}
 				String name = "'" + imp.getTitle() + "'" + which;
 				results.collect(bridge.call("apply_model", args, line -> {
 					if (!line.startsWith(PythonBridge.PROGRESS_PREFIX)) return;
@@ -178,13 +188,14 @@ public final class ModelApplier {
 	// The macro command
 	/////////////////////////////////
 	/** Records the macro command of applying the model to {@code imp} (if the Recorder is open). */
-	static void record(ImagePlus imp, String model, List<String> keys, String gpu, boolean keep) {
+	static void record(ImagePlus imp, String model, List<String> keys, JsonArray planes, String gpu, boolean keep) {
 		if (!Recorder.record) return;
 		Recorder.record("selectImage", imp.getTitle());
 		Recorder.setCommand(COMMAND);
 		Recorder.recordOption("model", model);
 		Recorder.recordOption("outputs", String.join(" ", keys));
 		Recorder.recordOption("device", gpu.isEmpty() ? "cpu" : gpu);
+		if (planes != null && imp.getNSlices() > 1) Recorder.recordOption("stack", stackOption(planes));
 		if (keep) Recorder.recordOption("keep");
 		Recorder.saveCommand();
 	}
@@ -198,6 +209,7 @@ public final class ModelApplier {
 		String model = Macro.getValue(options, "model", "").trim();
 		String outputs = Macro.getValue(options, "outputs", "").trim();
 		String device = Macro.getValue(options, "device", null);
+		String stack = Macro.getValue(options, "stack", "slices").trim();
 		String gpu = device == null ? null : device.trim().equalsIgnoreCase("cpu") ? "" : device.trim().toLowerCase();
 		// A checkbox, as ImageJ records them: the bare word (outside [...] values, e.g. a path with " keep " in it)
 		boolean keep = (" " + options.replaceAll("\\[[^\\]]*\\]", "") + " ").contains(" keep ");
@@ -207,6 +219,9 @@ public final class ModelApplier {
 				throw new PythonBridge.BridgeException("Say which model to apply: model=[<checkpoint .pth or zoo nickname>].");
 			if (!PythonEnv.pythonExists())
 				throw new PythonBridge.BridgeException("BiaPy is not installed: install it with Plugins > BiaPy > Apply model.");
+			if (!STACK_OPTIONS.containsKey(stack))
+				throw new PythonBridge.BridgeException("Unknown stack option '" + stack + "': choose among "
+						+ String.join(", ", STACK_OPTIONS.keySet()) + ".");
 			List<String> keys = outputs.isEmpty() ? null : Arrays.asList(outputs.split("[\\s,]+"));
 			if (keys != null) for (String k : keys)
 				if (!Arrays.asList("raw", "final", "post").contains(k))
@@ -222,7 +237,11 @@ public final class ModelApplier {
 			status.accept("Loading the model '" + name + "' . . .");
 			JsonObject info = load(bridge, model, gpu, keep && !model.endsWith(".pth"), status);
 			check(imp, info, name);
-			Results results = apply(bridge, imp, info, model, gpu, keys != null ? keys : defaultOutputs(info), status,
+			JsonArray planes = STACK_OPTIONS.get(stack);
+			if (planes != null && imp.getNSlices() > 1 && !info.getAsJsonArray("planes").contains(planes))
+				throw new PythonBridge.BridgeException("The model '" + name + "' can't be applied to a stack with stack="
+						+ stack + (info.getAsJsonArray("planes").size() == 0 ? ": use stack=slices." : ": use stack=volume_xy or slices."));
+			Results results = apply(bridge, imp, info, model, gpu, keys != null ? keys : defaultOutputs(info), planes, status,
 					(text, f) -> {
 						IJ.showStatus(text);
 						IJ.showProgress(f);
@@ -235,6 +254,25 @@ public final class ModelApplier {
 			IJ.error("BiaPy - Apply model", message);
 			Macro.abort();
 		}
+	}
+
+	/**
+	 * The macro's "stack" option, how a 2D model is applied to a stack: each slice on its own (the default, as before
+	 * the option), or as a volume with these planes.
+	 */
+	static final Map<String, JsonArray> STACK_OPTIONS = new LinkedHashMap<>();
+	static {
+		STACK_OPTIONS.put("slices", null);
+		for (String[] p : new String[][] { { "xy" }, { "xy", "xz", "yz" } }) {
+			JsonArray a = new JsonArray();
+			for (String plane : p) a.add(plane);
+			STACK_OPTIONS.put(p.length == 1 ? "volume_xy" : "volume_xyz", a);
+		}
+	}
+
+	private static String stackOption(JsonArray planes) {
+		for (Map.Entry<String, JsonArray> e : STACK_OPTIONS.entrySet()) if (planes.equals(e.getValue())) return e.getKey();
+		return "slices";
 	}
 
 	private static void check(ImagePlus imp, JsonObject info, String model) throws PythonBridge.BridgeException {

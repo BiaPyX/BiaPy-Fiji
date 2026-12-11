@@ -22,9 +22,40 @@ def needed(fixed_in):
     return fixed_in is None or Version(biapy.__version__) < Version(fixed_in)
 
 
+# 2D models applied to 3D test images (TEST.MODEL_2D_ON_3D, "volumes") came after this release
+MODEL_2D_ON_3D_UPDATE = (
+    "Applying a 2D model to 3D images needs a newer BiaPy version than the one installed: update BiaPy from the HOME "
+    "tab, or answer another option in the 'Dimensions' question."
+)
+
+
+def _has_model_2d_on_3d():
+    """Whether the BiaPy installed has TEST.MODEL_2D_ON_3D (the dev checkout reports the last release)."""
+    import inspect
+
+    from biapy.wizard.data_check import check_folder
+
+    return "test_input" in inspect.signature(check_folder).parameters
+
+
+def _model_2d_on_3d_answers(answers):
+    """TEST.MODEL_2D_ON_3D answers as releases without it take them: its stacked 2D images, ANALIZE_2D_IMGS_AS_3D_STACK."""
+    from biapy.wizard.config_builder import WizardError
+
+    m2d3d = {k: answers.pop(k) for k in [k for k in answers if k.startswith("TEST.MODEL_2D_ON_3D.")]}
+    if m2d3d.get("TEST.MODEL_2D_ON_3D.ENABLE") is not True:
+        return
+    if m2d3d.get("TEST.MODEL_2D_ON_3D.INPUT") == "volumes":
+        raise WizardError(MODEL_2D_ON_3D_UPDATE)
+    answers["TEST.ANALIZE_2D_IMGS_AS_3D_STACK"] = True
+
+
 def build_config(answers, gpus=None):
     """biapy.wizard.config_builder.build_config (same arguments and result), with the fixes it needs."""
     from biapy.wizard import config_builder
+
+    if needed(NEXT_RELEASE) and not _has_model_2d_on_3d():
+        _model_2d_on_3d_answers(answers)
 
     # BiaPy versions that do not choose how long to train would write the answer as a variable
     if "training_length" in answers and not hasattr(config_builder, "TRAINING_LENGTHS"):
@@ -150,6 +181,13 @@ def list_compatible_bmz_models(nchannels="all", callback=None, cache=None, **kwa
     if not needed(NEXT_RELEASE):
         return search(nchannels=nchannels, callback=callback, cache=cache, **kwargs)
 
+    # 2D models could not be listed for 3D images (TEST.MODEL_2D_ON_3D)
+    import inspect
+
+    if "with_2d_models" in inspect.signature(search).parameters:
+        return search(nchannels=nchannels, callback=callback, cache=cache, **kwargs)
+    kwargs.pop("with_2d_models", None)
+
     # Its package in the zoo is incomplete, so it can't be downloaded
     from biapy.models import BMZ_MODEL_BLACKLIST
 
@@ -255,12 +293,19 @@ def _from_json(d):
     return tuple(d["__tuple__"]) if len(d) == 1 and "__tuple__" in d else d
 
 
-def check_folder(*args, train_channels=None, **kwargs):
+def check_folder(*args, train_channels=None, test_input=None, **kwargs):
     """biapy.wizard.data_check.check_folder (same arguments and result), with the fixes it needs."""
     from biapy.wizard.data_check import check_folder as check
 
     if not needed(NEXT_RELEASE):
-        return check(*args, train_channels=train_channels, **kwargs)
+        return check(*args, train_channels=train_channels, test_input=test_input, **kwargs)
+
+    # The test images of a 2D model could not be volumes (read as 3D)
+    key = args[1] if len(args) > 1 else kwargs.get("key", "")
+    if _has_model_2d_on_3d():
+        kwargs["test_input"] = test_input
+    elif test_input == "volumes" and key.startswith("DATA.TEST."):
+        return {"error": True, "error_message": MODEL_2D_ON_3D_UPDATE, "data_constraints": {}, "sample_info": {}}
 
     # The test images were not compared with the training ones, whose number of channels the model takes
     res = check(*args, **kwargs)
@@ -309,6 +354,17 @@ def load_workflow_from_model(source, **kwargs):
         biapy.update_config({"TEST.SAVE_MODEL_RAW_OUTPUT": True})
         return biapy
     return BiaPy.load_workflow_from_model(source, **kwargs)
+
+
+def model_2d_on_3d_planes(cfg):
+    """
+    The planes a 2D model can be applied to 3D images with (BiaPy.predict's "planes"): [] before TEST.MODEL_2D_ON_3D.
+    """
+    try:
+        from biapy.engine.check_configuration import model_2d_on_3d_planes as planes
+    except ImportError:
+        return []
+    return planes(cfg)
 
 
 def predict(biapy, image, **kwargs):

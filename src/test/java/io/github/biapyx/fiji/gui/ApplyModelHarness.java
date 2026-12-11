@@ -7,6 +7,7 @@ import java.util.List;
 
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 
@@ -102,14 +103,18 @@ public class ApplyModelHarness {
 		check(lut.getRGB(0) == 0xff000000 && lut.getRed(1) != lut.getBlue(1) && lut.getRGB(1) != lut.getRGB(2),
 				"instances with glasbey colors, background black");
 		check(raw.getProcessor().getLut().getRGB(255) == 0xffffffff, "raw output left in grays");
-		String html = ApplyModelPanel.outputsHtml(info, Arrays.asList("raw", "final"), img);
+		String html = ApplyModelPanel.outputsHtml(info, Arrays.asList("raw", "final"), img, null);
 		check(html.contains("BiaPy instances - cells") && html.contains("glasbey") && html.contains("<b>Contour</b>")
 				|| html.contains("<b>Foreground</b>"), "output info: windows, LUT and the model's channels");
 		javax.swing.JEditorPane pane = UiUtils.htmlPane(UiUtils.htmlPage(html));
 		ScreenshotHarness.save(new javax.swing.JScrollPane(pane), new File(shots, "apply_output_info.png"), 640, 760);
 
-		// A stack: each slice with the 2D model
+		// A stack: as a volume by default, or each slice with the 2D model
 		select("cells stack");
+		javax.swing.JComboBox<?> stackMode = (javax.swing.JComboBox<?>) get("stackMode");
+		check(((JPanel) get("stackRow")).isVisible() && stackMode.getSelectedIndex() == 1
+				&& ((JLabel) get("imageInfo")).getText().contains("XY slices, as a volume"), "a 2D model on a stack: as a volume");
+		edt(() -> stackMode.setSelectedIndex(0));
 		check(((JLabel) get("imageInfo")).getText().contains("each slice"), "a 2D model on a stack: each slice");
 		snap("stack");
 		apply();
@@ -117,6 +122,12 @@ public class ApplyModelHarness {
 		check(instStack != null && instStack.getNSlices() == 3, "instances of each slice stacked");
 		check(Arrays.equals((float[]) instStack.getStack().getPixels(3), (float[]) inst.getProcessor().getPixels()),
 				"the same instances in each slice as in the image");
+		edt(() -> stackMode.setSelectedIndex(1));
+		apply();
+		ImagePlus instVolume = image("BiaPy instances (2) - cells stack");
+		check(instVolume != null && instVolume.getNSlices() == 3, "instances of the stack as a volume");
+		select("cells.tif");
+		check(!((JPanel) get("stackRow")).isVisible(), "no stack choice for a single image");
 
 		// An image the model can't take
 		select("rgb");
@@ -189,7 +200,7 @@ public class ApplyModelHarness {
 
 		// A CartoCell model (channels F, C and M): every channel is named in the output info
 		chooseZoo("merry-water-buffalo");
-		String carto = ApplyModelPanel.outputsHtml((JsonObject) get("loadedInfo"), Arrays.asList("raw"), img);
+		String carto = ApplyModelPanel.outputsHtml((JsonObject) get("loadedInfo"), Arrays.asList("raw"), img, null);
 		check(carto.contains("Channel 1: <b>Foreground</b>") && carto.contains("Channel 2: <b>Contour</b>")
 				&& carto.contains("Channel 3: <b>Mask</b>"), "CartoCell channels named: " + get("loadedInfo"));
 		javax.swing.JEditorPane cpane = UiUtils.htmlPane(UiUtils.htmlPage(carto));

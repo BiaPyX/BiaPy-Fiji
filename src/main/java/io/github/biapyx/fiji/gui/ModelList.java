@@ -35,10 +35,17 @@ import io.github.biapyx.fiji.BiaPyFiji;
  */
 final class ModelList {
 
-	/** Groups by instance representation (alphabetically, those that are not one of the wizard's last). */
-	static final Function<JsonObject, String> BY_REPRESENTATION = ModelList::representationLabel;
+	/**
+	 * Groups by instance representation (alphabetically, those that are not one of the wizard's last), and 2D models
+	 * found for 3D images (find_models' "with_2d_models") after the 3D ones.
+	 */
+	static final Function<JsonObject, String> BY_REPRESENTATION = m -> is2dOn3d(m)
+			? "2D models, applied to the slices of your 3D images (a 3D model may work better)"
+					+ (representationLabel(m).isEmpty() ? "" : ": " + representationLabel(m))
+			: representationLabel(m);
 	static final Comparator<JsonObject> REPRESENTATION_ORDER = Comparator
-			.comparing((JsonObject m) -> representationLabel(m).isEmpty())
+			.comparing(ModelList::is2dOn3d)
+			.thenComparing((JsonObject m) -> representationLabel(m).isEmpty())
 			.thenComparing(m -> !m.has("representation") || m.get("representation").getAsString().isEmpty())
 			.thenComparing(ModelList::representationLabel, String.CASE_INSENSITIVE_ORDER)
 			.thenComparing(m -> m.get("nickname").getAsString());
@@ -141,6 +148,11 @@ final class ModelList {
 	 * channels when it is not one of the Wizard's (e.g. "Foreground + Contour + Mask (F, C, M)"); empty in other
 	 * workflows.
 	 */
+	/** A 2D model the zoo search listed for 3D images, to apply to their slices. */
+	static boolean is2dOn3d(JsonObject m) {
+		return m.has("model_2d_on_3d") && m.get("model_2d_on_3d").getAsBoolean();
+	}
+
 	static String representationLabel(JsonObject m) {
 		if (!m.has("channels") || !m.get("channels").isJsonArray() || m.getAsJsonArray("channels").size() == 0) return "";
 		List<String> codes = new ArrayList<>(), names = new ArrayList<>();
@@ -168,6 +180,7 @@ final class ModelList {
 		java.util.Map<String, Integer> sizes = new java.util.HashMap<>();
 		for (JsonObject m : sorted) sizes.merge(group.apply(m), 1, Integer::sum);
 		boolean grouped = sizes.keySet().stream().anyMatch(r -> !r.isEmpty());
+		String noGroup = sorted.stream().anyMatch(ModelList::is2dOn3d) ? "3D models" : "Other";
 		sorted.sort(order);
 		String current = null;
 		for (JsonObject m : sorted) {
@@ -175,7 +188,7 @@ final class ModelList {
 			if (grouped && !g.equals(current)) {
 				current = g;
 				int n = sizes.get(g);
-				JLabel header = new JLabel((g.isEmpty() ? "Other" : g) + "  —  " + n + (n == 1 ? " model" : " models"));
+				JLabel header = new JLabel((g.isEmpty() ? noGroup : g) + "  —  " + n + (n == 1 ? " model" : " models"));
 				header.setFont(header.getFont().deriveFont(Font.BOLD, 13f));
 				header.setForeground(BiaPyFiji.BLUE);
 				header.setBorder(BorderFactory.createCompoundBorder(

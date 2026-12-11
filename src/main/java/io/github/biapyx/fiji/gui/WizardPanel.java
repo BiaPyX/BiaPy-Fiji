@@ -1135,9 +1135,13 @@ public class WizardPanel extends JPanel {
 
 	private void selectZooModel(JsonObject m) {
 		String id = m.get("id").getAsString(), source = m.get("source").getAsString();
-		if (!UiUtils.confirm(this, "Do you want to select the '" + id + "' model\nfrom " + source + "?")) return;
+		boolean model2d = ModelList.is2dOn3d(m);
+		String dims = model2d ? "\n\nIt is a 2D model: it is applied to the slices of your 3D images, and the 'Dimensions' answer"
+				+ "\nbecomes '3D images, processed with a 2D model'. A question after this one asks which slices." : "";
+		if (!UiUtils.confirm(this, "Do you want to select the '" + id + "' model\nfrom " + source + "?" + dims)) return;
 		model.selectExternalModel(zooQuestion, id, source,
-				m.has("imposed_vars") && m.get("imposed_vars").isJsonObject() ? m.getAsJsonObject("imposed_vars") : null);
+				m.has("imposed_vars") && m.get("imposed_vars").isJsonObject() ? m.getAsJsonObject("imposed_vars") : null,
+				model2d);
 		zooField.setText(model.getAnswered(zooQuestion).toString());
 		rebuildToc();
 		// Redraw to mark the selected card
@@ -1187,6 +1191,8 @@ public class WizardPanel extends JPanel {
 		// The model takes the training images' channels: the test images must have them too
 		Integer trainChannels = model.trainChannels();
 		if ("DATA.TEST.PATH".equals(q.firstKey()) && trainChannels != null) args.addProperty("train_channels", trainChannels);
+		// The test images of a 2D model may be volumes, read as 3D
+		if (model.testInput() != null) args.addProperty("test_input", model.testInput());
 		boolean isTarget = q.firstKey().contains("GT_PATH");
 		boolean train = q.firstKey().contains("TRAIN");
 		String title = (train ? "Training" : "Test") + (isTarget ? " targets" : " data");
@@ -1296,7 +1302,8 @@ public class WizardPanel extends JPanel {
 		String target = isTarget ? folder : model.checkedFolder(train ? "DATA.TRAIN.GT_PATH" : "DATA.TEST.GT_PATH");
 		JsonObject args = new JsonObject();
 		args.addProperty("workflow", model.getAnswer("PROBLEM.TYPE").getAsString());
-		args.addProperty("ndim", model.getAnswer("PROBLEM.NDIM").getAsString());
+		args.addProperty("ndim", !train && "volumes".equals(model.testInput()) ? "3D"
+				: model.getAnswer("PROBLEM.NDIM").getAsString());
 		args.addProperty("raw", raw == null ? "" : raw);
 		args.addProperty("target", target == null ? "" : target);
 		args.addProperty("target_data_path", target == null ? "" : model.targetDataPath(train ? "TRAIN" : "TEST"));
@@ -1331,8 +1338,7 @@ public class WizardPanel extends JPanel {
 
 	private String modelsKey() {
 		return (model.isSet("PROBLEM.TYPE") ? model.getAnswer("PROBLEM.TYPE").getAsString() : "") + "|"
-				+ (model.isSet("PROBLEM.NDIM") ? model.getAnswer("PROBLEM.NDIM").getAsString() : "") + "|"
-				+ dataChannels();
+				+ model.searchNdim() + "|" + model.with2dModels() + "|" + dataChannels();
 	}
 
 	/** Channels the model must take (WizardModel.dataChannels), or "all" if no data was checked yet. */
@@ -1348,7 +1354,8 @@ public class WizardPanel extends JPanel {
 		}
 		JsonObject args = new JsonObject();
 		args.addProperty("workflow", model.getAnswer("PROBLEM.TYPE").getAsString());
-		args.addProperty("ndim", model.getAnswer("PROBLEM.NDIM").getAsString());
+		args.addProperty("ndim", model.searchNdim());
+		if (model.with2dModels()) args.addProperty("with_2d_models", true);
 		String channels = dataChannels();
 		if (channels.equals("all")) args.addProperty("nchannels", channels);
 		else args.addProperty("nchannels", Integer.parseInt(channels));
@@ -1613,8 +1620,10 @@ public class WizardPanel extends JPanel {
 		summaryList.removeAll();
 		// Workflow, the data checked and the instance representation, centered on top
 		if (model.isSet("PROBLEM.TYPE") && model.isSet("PROBLEM.NDIM")) {
+			String input = model.testInput();
 			JLabel wf = new JLabel(WorkflowConfirmDialog.workflowName(model.getAnswer("PROBLEM.TYPE").getAsString()) + " - "
-					+ model.getAnswer("PROBLEM.NDIM").getAsString());
+					+ model.getAnswer("PROBLEM.NDIM").getAsString() + ("volumes".equals(input) ? " model on 3D images"
+							: "stacked_2d_images".equals(input) ? " images stacked as a volume" : ""));
 			wf.setFont(wf.getFont().deriveFont(Font.BOLD, 18f));
 			wf.setForeground(BiaPyFiji.BLUE);
 			summaryList.add(centeredRow(wf));

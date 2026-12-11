@@ -86,6 +86,7 @@ def test_compat_fixes(monkeypatch):
                 "MODEL": {"SOURCE": "bmz", "BMZ": {"SOURCE_MODEL_ID": "gorgeous-whale"}}}, {"lines": []}
 
     def fake_search(callback=None, **kwargs):
+        seen["search_kwargs"] = kwargs
         models = [{"opts": {"DATA.PATCH_SIZE": (8, 8, c)}} for c in (1, 3)]
         for i, m in enumerate(models):
             callback(i + 1, len(models), m, "m{}".format(i), "")
@@ -132,6 +133,44 @@ def test_compat_fixes(monkeypatch):
     assert fp["spacing"] == [2.0, 0.5, 0.5] and fp["n_calibrated"] == 2
     assert cfg["PROBLEM"]["DETECTION"]["CENTRAL_POINT_DILATION"] == [1, 4, 4]  # Z scaled by the voxel size
     assert "(chosen in the Wizard)" in report["lines"][-1]
+    # TEST.MODEL_2D_ON_3D: its stacked 2D images as the variable of that BiaPy; its volumes need an update
+    m2d3d = {"TEST.MODEL_2D_ON_3D.ENABLE": True, "TEST.MODEL_2D_ON_3D.INPUT": "stacked_2d_images"}
+    biapy_compat.build_config(dict(m2d3d))
+    assert seen["answers"] == {"TEST.ANALIZE_2D_IMGS_AS_3D_STACK": True}
+    biapy_compat.build_config({"TEST.MODEL_2D_ON_3D.ENABLE": False, "TEST.MODEL_2D_ON_3D.INPUT": -1})
+    assert seen["answers"] == {}
+    volumes = {**m2d3d, "TEST.MODEL_2D_ON_3D.INPUT": "volumes"}
+    with pytest.raises(config_builder.WizardError, match="newer BiaPy"):
+        biapy_compat.build_config(dict(volumes))
+    res = biapy_compat.check_folder("f", "DATA.TEST.PATH", "SEMANTIC_SEG", "2D", test_input="volumes")
+    assert res["error"] and "newer BiaPy" in res["error_message"]
+    assert not biapy_compat.check_folder("f", "DATA.TRAIN.PATH", "SEMANTIC_SEG", "2D", test_input="volumes")["error"]
+    assert "test_input" not in seen["check_kwargs"]  # unknown to that BiaPy
+    biapy_compat.list_compatible_bmz_models(nchannels=3, callback=lambda *a: None, with_2d_models=True)
+    assert "with_2d_models" not in seen["search_kwargs"]
+    from biapy.engine import check_configuration
+
+    monkeypatch.delattr(check_configuration, "model_2d_on_3d_planes", raising=False)
+    assert biapy_compat.model_2d_on_3d_planes(None) == []  # no 2D model on 3D images: slice by slice
+
+    # The dev checkout reports the last release but has TEST.MODEL_2D_ON_3D: nothing changed
+    def fake_new_check_folder(folder, key, workflow, ndim, test_input=None, **kwargs):
+        return fake_check_folder(folder, key, workflow, ndim, test_input=test_input, **kwargs)
+
+    monkeypatch.setattr(data_check, "check_folder", fake_new_check_folder)
+    biapy_compat.build_config(dict(volumes))
+    assert seen["answers"] == volumes
+    assert not biapy_compat.check_folder("f", "DATA.TEST.PATH", "SEMANTIC_SEG", "2D", test_input="volumes")["error"]
+    assert seen["check_kwargs"]["test_input"] == "volumes"
+
+    def fake_new_search(nchannels="all", callback=None, cache=None, with_2d_models=False, **kwargs):
+        seen["with_2d_models"] = with_2d_models
+        return []
+
+    monkeypatch.setattr(bmz_search, "list_compatible_bmz_models", fake_new_search)
+    biapy_compat.list_compatible_bmz_models(nchannels=3, callback=lambda *a: None, with_2d_models=True)
+    assert seen["with_2d_models"]
+    monkeypatch.setattr(bmz_search, "list_compatible_bmz_models", fake_search)
 
     # A release with the fixes: BiaPy's own result is kept (the models it lists are not filtered again)
     monkeypatch.setattr(biapy, "__version__", biapy_compat.NEXT_RELEASE)
@@ -145,6 +184,8 @@ def test_compat_fixes(monkeypatch):
     assert used.workflow.all_pred == "kept"  # BiaPy resets it itself
     assert not biapy_compat.check_folder("f", "DATA.TEST.PATH", "SEMANTIC_SEG", "2D", train_channels=1)["error"]
     assert seen["check_kwargs"]["train_channels"] == 1  # BiaPy compares them itself
+    biapy_compat.build_config(dict(volumes))
+    assert seen["answers"] == volumes
     biapy_compat.build_config(json.loads(json.dumps(data_answers)))
     assert seen["answers"]["detection_point_radius"] == 4  # BiaPy uses them itself
     assert seen["answers"]["sample_info"]["DATA.TRAIN.PATH"]["fingerprint"]["spacing"] is None
@@ -250,6 +291,16 @@ def test_apply_model_outputs(monkeypatch, tmp_path):
     assert res["post"] == {"value": 3}
     assert res["points"]["columns"] == ["pred_id", "axis-0", "axis-1", "probability"]
     assert res["points"]["rows"] == [[1, 2.0, 3.0, None]]
+
+    # A 2D model on a stack ("planes"): predict() gets them, and its outputs are 3D
+    def predict_volume(img, output=None, progress=None, **kw):
+        asked.update(kw)
+        return {"final": np.zeros((3, 4, 5), np.uint16)}
+
+    monkeypatch.setattr(bridge, "_model", lambda args: SimpleNamespace(cfg=cfg, predict=predict_volume))
+    res = bridge.cmd_apply_model({"image": image, "outputs": ["final"], "planes": ["xy", "xz", "yz"], "anisotropy": 2.0})
+    assert asked["planes"] == ["xy", "xz", "yz"] and asked["anisotropy"] == 2.0
+    assert np.load(res["final"]["npy"]).shape == (3, 4, 5, 1)
 
     # 3.7.3: predict() has no "output"; the outputs come from the folders of the test. No "progress": the steps of
     # base_workflow's tqdm are counted

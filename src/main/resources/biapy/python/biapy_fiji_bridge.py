@@ -165,6 +165,7 @@ def cmd_check_data(args):
             args["folder"], args["key"], args["workflow"], args["ndim"], progress=progress,
             percentage=float(args.get("percentage", 100)), data_path=args.get("data_path", ""),
             tracking=bool(args.get("tracking", False)), train_channels=args.get("train_channels"),
+            test_input=args.get("test_input"),
         )
     )
 
@@ -238,7 +239,7 @@ def cmd_find_models(args):
     log("Getting the list of models from the BioImage Model Zoo . . .")
     models = list_compatible_bmz_models(
         workflow=args["workflow"], ndim=args["ndim"], nchannels=args.get("nchannels", "all"), quiet=True,
-        callback=checked, cache=args.get("cache"),
+        callback=checked, cache=args.get("cache"), with_2d_models=bool(args.get("with_2d_models", False)),
     )
     log("{} compatible models found".format(len(models)))
     return {"models": [entry(m) for m in models]}
@@ -473,6 +474,8 @@ def _device_name(device):
 
 def _model_info(cfg, post_processing):
     """What "Apply model" needs to know of a model: its workflow, the images it takes and what its outputs show."""
+    from biapy_compat import model_2d_on_3d_planes
+
     out = {
         "workflow": cfg.PROBLEM.TYPE,
         "ndim": cfg.PROBLEM.NDIM,
@@ -480,6 +483,8 @@ def _model_info(cfg, post_processing):
         "tracking": bool(cfg.PROBLEM.TRACKING.ENABLE),
         "post_processing": bool(post_processing),
         "classes": int(cfg.DATA.N_CLASSES),
+        # How a 2D model can predict a stack as a volume (apply_model's "planes")
+        "planes": model_2d_on_3d_planes(cfg) if cfg.PROBLEM.NDIM == "2D" else [],
     }
     if cfg.PROBLEM.TYPE == "INSTANCE_SEG":
         out["instance_outputs"] = _instance_outputs(cfg)
@@ -527,7 +532,7 @@ def cmd_describe_model(args):
     # shortcut: the workflows' rule for post_processing["per_image"] (base_workflow: median filter; instance_seg:
     # synapse points), copied as they can't be built without the GPU; load_model returns the workflow's own
     inst = cfg.PROBLEM.INSTANCE_SEG
-    post = (cfg.TEST.POST_PROCESSING.MEDIAN_FILTER and not (cfg.PROBLEM.NDIM == "2D" and cfg.TEST.ANALIZE_2D_IMGS_AS_3D_STACK)) or (
+    post = (cfg.TEST.POST_PROCESSING.MEDIAN_FILTER and not (cfg.PROBLEM.NDIM == "2D" and cfg.TEST.get("ANALIZE_2D_IMGS_AS_3D_STACK"))) or (
         cfg.PROBLEM.TYPE == "INSTANCE_SEG" and inst.TYPE != "regular"
         and (inst.SYNAPSES.REMOVE_CLOSE_PRE_POINTS_RADIUS > 0 or inst.SYNAPSES.REMOVE_CLOSE_POST_POINTS_RADIUS > 0)
     )
@@ -634,7 +639,8 @@ def cmd_cache_folders(args):
 
 def cmd_apply_model(args):
     """
-    Applies the model of cmd_load_model to an image (a .npy file, "image": (y, x, c) in 2D, (z, y, x, c) in 3D) and
+    Applies the model of cmd_load_model to an image (a .npy file, "image": (y, x, c) in 2D, (z, y, x, c) in 3D or
+    with "planes", the planes a 2D model is applied to, with the image's Z/XY "anisotropy" (optional)) and
     returns the outputs asked ("outputs": "raw", "final", "post"; those the model gives): an image as a .npy file next
     to "image" ({"npy": path}, (z, y, x, c), z = 1 in 2D), points as a table ({"columns", "rows"}) or a class
     ({"value"}).
@@ -645,9 +651,13 @@ def cmd_apply_model(args):
     from biapy_compat import predict
 
     b = _model(args)
-    is3d = b.cfg.PROBLEM.NDIM == "3D"
+    # "planes": a 2D model applied to the slices of a 3D image, which gives 3D outputs
+    planes = args.get("planes")
+    is3d = b.cfg.PROBLEM.NDIM == "3D" or bool(planes)
+    kwargs = {"planes": planes, "anisotropy": args.get("anisotropy")} if planes else {}
     result = {}
-    outputs = predict(b, np.load(args["image"]), output=args["outputs"], progress=lambda d, t: progress(d, t, None))
+    outputs = predict(b, np.load(args["image"]), output=args["outputs"], progress=lambda d, t: progress(d, t, None),
+                      **kwargs)
     for key, data in outputs.items():
         if isinstance(data, pd.DataFrame):
             result[key] = {"columns": [str(c) for c in data.columns],

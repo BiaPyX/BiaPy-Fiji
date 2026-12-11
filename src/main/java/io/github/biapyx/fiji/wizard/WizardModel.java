@@ -101,6 +101,8 @@ public class WizardModel {
 	 */
 	private final JsonObject dataFacts = new JsonObject();
 	private static final String VOXEL_SIZE = "voxel_size ";
+	/** "3D images" became "3D images, processed with a 2D model" by selecting a 2D zoo model (selectExternalModel). */
+	private boolean dimensionsSetByModel = false;
 
 	public WizardModel() {
 		JsonObject root;
@@ -126,6 +128,7 @@ public class WizardModel {
 
 	public void clear() {
 		answers = originalAnswers.deepCopy();
+		dimensionsSetByModel = false;
 		rawChannels.clear();
 		for (String k : new ArrayList<>(dataFacts.keySet())) dataFacts.remove(k);
 		answered = new Object[questions.size()];
@@ -186,6 +189,7 @@ public class WizardModel {
 	public void setChoice(int qi, int answerIndex) {
 		Question q = questions.get(qi);
 		boolean changed = !Integer.valueOf(answerIndex).equals(answered[qi]);
+		if (q.map.has(NDIM)) dimensionsSetByModel = false;
 		answered[qi] = answerIndex;
 		for (Map.Entry<String, JsonElement> e : q.map.entrySet())
 			answers.add(e.getKey(), e.getValue().getAsJsonArray().get(answerIndex));
@@ -205,10 +209,57 @@ public class WizardModel {
 		return qi >= 0 && visible[qi] && new JsonPrimitive(true).equals(answers.get(TRACKING));
 	}
 
+	/**
+	 * How the test images of a 2D model are given as 3D data (TEST.MODEL_2D_ON_3D.INPUT: "volumes" or
+	 * "stacked_2d_images"), or null if they are not.
+	 */
+	public String testInput() {
+		JsonElement e = answers.get(INPUT);
+		return e != null && e.isJsonPrimitive() && e.getAsJsonPrimitive().isString() ? e.getAsString() : null;
+	}
+
+	private static final String NDIM = "PROBLEM.NDIM", INPUT = "TEST.MODEL_2D_ON_3D.INPUT";
+
+	/** Dimensions of the zoo models to look for: "3D" also when a 2D model was selected for the 3D images. */
+	public String searchNdim() {
+		return dimensionsSetByModel ? "3D" : isSet(NDIM) ? answers.get(NDIM).getAsString() : null;
+	}
+
+	/**
+	 * Whether the zoo search also lists 2D models, to apply to the slices of the 3D test images: the job only
+	 * predicts, and BiaPy can apply a 2D model of its workflow to 3D images.
+	 */
+	public boolean with2dModels() {
+		return "3D".equals(searchNdim()) && new JsonPrimitive(false).equals(answers.get("TRAIN.ENABLE"))
+				&& isSet("PROBLEM.TYPE") && !"CLASSIFICATION".equals(answers.get("PROBLEM.TYPE").getAsString())
+				&& !isTracking();
+	}
+
+	/**
+	 * Answers "Dimensions" with "3D images" or "3D images, processed with a 2D model" without forgetting what depends
+	 * on it: the test images are checked as 3D in both, and no training images are asked.
+	 */
+	private void setDimensionsForModel(boolean model2d) {
+		int qi = questionFor(NDIM);
+		Question q = questions.get(qi);
+		JsonArray ndims = q.map.get(NDIM).getAsJsonArray(), inputs = q.map.get(INPUT).getAsJsonArray();
+		for (int a = 0; a < ndims.size(); a++) {
+			if (model2d ? !new JsonPrimitive("volumes").equals(inputs.get(a))
+					: !(new JsonPrimitive("3D").equals(ndims.get(a)) && UNSET.equals(inputs.get(a))))
+				continue;
+			answered[qi] = a;
+			for (Map.Entry<String, JsonElement> e : q.map.entrySet())
+				answers.add(e.getKey(), e.getValue().getAsJsonArray().get(a));
+			dimensionsSetByModel = model2d;
+			return;
+		}
+	}
+
 	/** Removes the answer of a multiple-choice question (e.g. undoing an unconfirmed workflow choice). */
 	public void unsetChoice(int qi) {
 		Question q = questions.get(qi);
 		boolean changed = answered[qi] != null;
+		if (q.map.has(NDIM)) dimensionsSetByModel = false;
 		answered[qi] = null;
 		for (String key : q.map.keySet()) answers.add(key, UNSET);
 		if (changed) forgetDependentAnswers(q.firstKey());
@@ -370,6 +421,7 @@ public class WizardModel {
 	 * behind, they would still be applied to a model trained from scratch or loaded from a checkpoint.
 	 */
 	private void resetZooModel() {
+		if (dimensionsSetByModel) setDimensionsForModel(false);
 		for (Question o : questions) {
 			if (o.type != Type.MODEL_OTHERS) continue;
 			answered[o.index] = null;
@@ -381,6 +433,15 @@ public class WizardModel {
 
 	/** Model picked from the list of compatible BioImage Model Zoo / Torchvision models. */
 	public void selectExternalModel(int qi, String modelId, String source, JsonObject restrictions) {
+		selectExternalModel(qi, modelId, source, restrictions, false);
+	}
+
+	/**
+	 * Same, for a model that may be 2D ({@code model2d}) when the images are 3D ({@link #with2dModels()}): the
+	 * Dimensions answer then becomes "3D images, processed with a 2D model", and back to "3D images" for a 3D model.
+	 */
+	public void selectExternalModel(int qi, String modelId, String source, JsonObject restrictions, boolean model2d) {
+		if (model2d != dimensionsSetByModel && with2dModels()) setDimensionsForModel(model2d);
 		if ("BioImage Model Zoo".equals(source)) {
 			answers.addProperty("MODEL.SOURCE", "bmz");
 			answers.addProperty("MODEL.BMZ.SOURCE_MODEL_ID", modelId);
@@ -455,6 +516,8 @@ public class WizardModel {
 		boolean target = key.contains("GT_PATH");
 		// The frames of a time-lapse have their own checks
 		if (key.equals("DATA.TEST.PATH") && isTracking()) return null;
+		// Test volumes of a 2D model are read as 3D, the training images as 2D
+		if ("volumes".equals(testInput())) return null;
 		if (!answers.has("data_constraints") || !answers.has("sample_info")) return null;
 		JsonObject dc = answers.getAsJsonObject("data_constraints"), si = answers.getAsJsonObject("sample_info");
 		for (String other : DATA_KEYS) {

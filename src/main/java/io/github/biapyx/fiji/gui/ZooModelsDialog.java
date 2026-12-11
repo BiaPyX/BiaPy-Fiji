@@ -39,6 +39,8 @@ final class ZooModelsDialog extends JDialog {
 	private static final List<JsonObject> FOUND = new ArrayList<>();
 
 	private Consumer<JsonObject> onSelect;
+	/** The image of "Apply model" is a stack: the groups of 2D models say they are applied to its slices. */
+	private boolean stack;
 	private final ModelList list;
 	private final JButton search = UiUtils.secondaryButton("Search again", "Look for the models in the BioImage Model Zoo again");
 	private final JButton stop = UiUtils.secondaryButton("Stop", "Stop the search");
@@ -46,14 +48,18 @@ final class ZooModelsDialog extends JDialog {
 	private final JLabel status = new JLabel(" ");
 	private volatile PythonBridge searching;
 
-	/** Shows the models; {@code onSelect} gets the one selected (the dialog closes then). */
-	static void choose(Window owner, Consumer<JsonObject> onSelect) {
+	/** Shows the models for an image ({@code stack}: with slices); {@code onSelect} gets the one selected (the dialog closes then). */
+	static void choose(Window owner, boolean stack, Consumer<JsonObject> onSelect) {
 		if (!PythonEnv.pythonExists()) {
 			UiUtils.info(owner, "BiaPy is not installed: install it in the 'Installation' tab.");
 			return;
 		}
 		if (dialog == null) dialog = new ZooModelsDialog(owner);
 		dialog.onSelect = onSelect;
+		if (dialog.stack != stack) {
+			dialog.stack = stack;
+			dialog.list.fill();
+		}
 		dialog.setVisible(true);
 		dialog.toFront();
 		if (FOUND.isEmpty() && dialog.searching == null) dialog.search();
@@ -65,6 +71,12 @@ final class ZooModelsDialog extends JDialog {
 		String g = WorkflowConfirmDialog.workflowName(wf) + ", " + (m.has("ndim") ? m.get("ndim").getAsString() : "?");
 		Integer c = channels(m);
 		return c == null ? g : g + ", " + ApplyModelPanel.plural(c, "channel");
+	}
+
+	/** The same, saying how a 2D model is applied to a stack. */
+	private static String group(JsonObject m, boolean stack) {
+		boolean model2d = m.has("ndim") && "2D".equals(m.get("ndim").getAsString());
+		return group(m) + (stack && model2d ? " (applied to the slices of your stack: a 3D model may work better)" : "");
 	}
 
 	private static final Pattern LAST_NUMBER = Pattern.compile("(\\d+)\\D*$");
@@ -80,8 +92,8 @@ final class ZooModelsDialog extends JDialog {
 
 	private ZooModelsDialog(Window owner) {
 		super(owner, "BiaPy - Models of the BioImage Model Zoo", ModalityType.MODELESS);
-		list = new ModelList("Pretrained models of the BioImage Model Zoo that BiaPy can use", ZooModelsDialog::group,
-				Comparator.comparing(ZooModelsDialog::group).thenComparing(ModelList.REPRESENTATION_ORDER), m -> false, m -> {
+		list = new ModelList("Pretrained models of the BioImage Model Zoo that BiaPy can use", m -> group(m, stack),
+				Comparator.comparing((JsonObject m) -> group(m)).thenComparing(ModelList.REPRESENTATION_ORDER), m -> false, m -> {
 					// The search would keep the Python side busy, and the model waiting
 					PythonBridge b = searching;
 					if (b != null) b.cancel();
