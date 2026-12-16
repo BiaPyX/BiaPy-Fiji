@@ -132,7 +132,7 @@ model to an image open in Fiji; `Plugins > BiaPy > Run BiaPy` is the main window
   output: an image as a `.npy` next to the input, (z, y, x, c) in C order (`ModelApplier.readNpy`: uint8/bool 8-bit,
   uint16 16-bit, other numbers 32-bit), the detection points as a table (`columns`, `rows`) and the class as a value.
 - The image goes to Python as a `.npy` file, (z, y, x, c) or (y, x, c), keeping 8/16-bit types (BiaPy's normalization
-  depends on them). Only the current frame of a time series is used. A 2D model on a stack: Step 3's "Apply the 2D
+  depends on them). BiaPy 3.7.3 transposed 3D images whose Z was not the smallest axis (`biapy_compat.predict`). Only the current frame of a time series is used. A 2D model on a stack: Step 3's "Apply the 2D
   model to the stack" (shown for such images) chooses each slice separately (one `apply_model` per slice) or, by
   default, the stack as a volume (one `apply_model` with `planes` ["xy"] or ["xy", "xz", "yz"], and `anisotropy` from
   the image's calibration; core `predict(planes=, anisotropy=)`, `TEST.MODEL_2D_ON_3D`; outputs 3D). The choices are

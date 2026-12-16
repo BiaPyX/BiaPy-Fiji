@@ -397,3 +397,25 @@ def test_compat_zoo_downloads(monkeypatch, tmp_path):
     got.clear()
     download("m", folder)
     assert got == [""]  # only the list of files
+
+
+def test_predict_keeps_axes(monkeypatch):
+    """3.7.3 transposed 3D images whose Z was not the smallest axis."""
+    import biapy
+    import biapy.engine.base_workflow as base_workflow
+    import biapy.engine.classification as classification
+
+    sys.path.insert(0, PYTHON_DIR)
+    import biapy_compat
+
+    shapes = []
+
+    def old_predict(img, **kw):
+        X, Y, _ = base_workflow.prepare_in_memory_test_data(img, img, is_3d=True)
+        shapes.extend([X.sample_list[0].img.shape, Y.sample_list[0].img.shape])
+
+    prepare = base_workflow.prepare_in_memory_test_data
+    monkeypatch.setattr(biapy, "__version__", "3.7.3")
+    biapy_compat.predict(SimpleNamespace(predict=old_predict, workflow=SimpleNamespace()), np.zeros((128, 64, 128, 1)))
+    assert shapes == [(128, 64, 128, 1)] * 2
+    assert base_workflow.prepare_in_memory_test_data is prepare and classification.prepare_in_memory_test_data is prepare

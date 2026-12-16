@@ -373,15 +373,30 @@ def predict(biapy, image, **kwargs):
 
     if not needed(NEXT_RELEASE):
         return biapy.predict(image, **kwargs)
+    import biapy.engine.base_workflow as base_workflow
+    import biapy.engine.classification as classification
+
     # A second predict() on the same instance failed in classification: the predictions of the previous one were
     # kept
     biapy.workflow.all_pred, biapy.workflow.all_gt, biapy.workflow.metrics_per_test_file = [], [], []
     params = inspect.signature(biapy.predict).parameters
     progress = kwargs.pop("progress", None) if "progress" not in params else None
+    # 3D images were transposed when Z was not the smallest axis
+    prepare = base_workflow.prepare_in_memory_test_data
+
+    def prepare_in_order(image, gt=None, is_3d=False, filename="in_memory_image.tif"):
+        from biapy.data.data_3D_manipulation import ensure_3d_shape
+
+        X, Y, names = prepare(image, gt, is_3d=is_3d, filename=filename)
+        if is_3d:
+            for d, a in ((X, image), (Y, gt)):
+                if d is not None:
+                    d.sample_list[0].img = ensure_3d_shape(a, filename, "ZYX" if a.ndim == 3 else "ZYXC")
+        return X, Y, names
+
+    base_workflow.prepare_in_memory_test_data = classification.prepare_in_memory_test_data = prepare_in_order
     if progress:
         # No "progress" argument: counted with the tqdm of base_workflow, only used by the patches' prediction loops
-        import biapy.engine.base_workflow as base_workflow
-
         def counted(steps, **_):
             steps = list(steps)
             for i, step in enumerate(steps):
@@ -396,6 +411,7 @@ def predict(biapy, image, **kwargs):
             return _outputs_from_files(biapy, image, kwargs.pop("output"), **kwargs)
         return biapy.predict(image, **kwargs)
     finally:
+        base_workflow.prepare_in_memory_test_data = classification.prepare_in_memory_test_data = prepare
         if progress:
             base_workflow.tqdm = tqdm
 
