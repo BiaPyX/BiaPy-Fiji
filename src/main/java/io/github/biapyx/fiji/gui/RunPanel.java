@@ -298,38 +298,6 @@ public class RunPanel extends JPanel {
 		}
 	}
 
-	/**
-	 * Copy of the configuration to run on Apple Silicon's GPU (MPS), or null if it needs nothing. BiaPy versions
-	 * before 3.7.2 ignore "--gpu mps" and run on SYSTEM.DEVICE, "cpu" by default, so it is set to "mps". The
-	 * user's file is not modified.
-	 */
-	@SuppressWarnings("unchecked")
-	private static File mpsConfig(File yaml, String jobName) throws Exception {
-		org.yaml.snakeyaml.Yaml y = new org.yaml.snakeyaml.Yaml();
-		java.util.Map<String, Object> cfg;
-		try (java.io.Reader r = new java.io.InputStreamReader(new java.io.FileInputStream(yaml),
-				java.nio.charset.StandardCharsets.UTF_8)) {
-			Object root = y.load(r);
-			if (!(root instanceof java.util.Map)) return null;
-			cfg = (java.util.Map<String, Object>) root;
-		}
-		Object sys = cfg.get("SYSTEM");
-		java.util.Map<String, Object> system = sys instanceof java.util.Map ? (java.util.Map<String, Object>) sys
-				: new java.util.LinkedHashMap<>();
-		if ("mps".equals(String.valueOf(system.get("DEVICE")))) return null;
-		system.put("DEVICE", "mps");
-		cfg.put("SYSTEM", system);
-		File out = new File(System.getProperty("java.io.tmpdir"), "biapy_fiji_" + jobName + "_" + System.currentTimeMillis() + ".yaml");
-		org.yaml.snakeyaml.DumperOptions opts = new org.yaml.snakeyaml.DumperOptions();
-		opts.setDefaultFlowStyle(org.yaml.snakeyaml.DumperOptions.FlowStyle.BLOCK);
-		try (java.io.Writer w = new java.io.OutputStreamWriter(new java.io.FileOutputStream(out),
-				java.nio.charset.StandardCharsets.UTF_8)) {
-			new org.yaml.snakeyaml.Yaml(opts).dump(cfg, w);
-		}
-		out.deleteOnExit();
-		return out;
-	}
-
 	private void run() {
 		File yaml = new File(configField.getText().trim());
 		File out = new File(outputField.getText().trim());
@@ -381,19 +349,10 @@ public class RunPanel extends JPanel {
 		Prefs.set(PREF_OUT_DIR, out.getAbsolutePath());
 		Prefs.savePreferences();
 
-		File runConfig = yaml;
 		boolean mps = device.getSelectedItem() != null && device.getSelectedItem().toString().startsWith("MPS");
-		if (mps) {
-			try {
-				File patched = mpsConfig(yaml, name);
-				if (patched != null) runConfig = patched;
-			} catch (Exception e) {
-				ij.IJ.log("[BiaPy] Could not prepare the configuration for Apple Silicon's GPU: " + e.getMessage());
-			}
-		}
 		List<String> cmd;
 		try {
-			cmd = jobCommand(runConfig, out, name, gpus, mps);
+			cmd = jobCommand(yaml, out, name, gpus, mps);
 		} catch (Exception e) {
 			UiUtils.error(this, "Could not prepare the distributed run: " + e.getMessage());
 			return;

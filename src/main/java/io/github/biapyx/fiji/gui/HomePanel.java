@@ -473,7 +473,6 @@ public class HomePanel extends JPanel {
 			envStatus.setText("<html>BiaPy <b>" + biapy + "</b> ready (Python " + info.get("python").getAsString()
 					+ ", PyTorch " + str(info.get("torch_version")) + ")"
 					+ (problem == null ? "" : " &nbsp;<span style='color:#ff8c00'>" + problem + "</span>")
-					+ (info.has("bmz_warning") ? "<br><span style='color:#e67e00'>" + info.get("bmz_warning").getAsString() + "</span>" : "")
 					+ "</html>");
 			envStatus.setForeground(BiaPyFiji.GREEN);
 			installBtn.setText("Reinstall BiaPy");

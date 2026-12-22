@@ -147,35 +147,7 @@ public class BiaPyEnvManager {
 		// with the same number (from the development version to that release, or the other way), so BiaPy itself
 		// (not its dependencies) is installed again
 		pip(python, "--force-reinstall", "--no-deps", requirement);
-		fixPydantic(python);
 		listener.task(1, BiaPyVersions.describe(version) + " installed");
-	}
-
-	/**
-	 * Prints PYDANTIC_TOO_NEW if pydantic is 2.14+ and bioimageio.spec older than 0.5.14.3: that one fails to load
-	 * any BioImage Model Zoo model with it, and the BiaPy releases (up to 3.7.1 at least) don't cap pydantic.
-	 * The same check is in the bridge's env_verify, to warn about environments installed before.
-	 */
-	private static final String PYDANTIC_CHECK = String.join("\n",
-			"import importlib.metadata as m",
-			"def v(p):",
-			"    try:",
-			"        return tuple(int(x) for x in m.version(p).split('.')[:4] if x.isdigit())",
-			"    except Exception:",
-			"        return None",
-			"s, p = v('bioimageio.spec'), v('pydantic')",
-			"if s and p and s < (0, 5, 14, 3) and p >= (2, 14):",
-			"    print('PYDANTIC_TOO_NEW')");
-
-	/** Installs an older pydantic if the one pip picked breaks bioimageio.spec (see {@link #PYDANTIC_CHECK}). */
-	private void fixPydantic(File python) throws Exception {
-		final boolean[] tooNew = { false };
-		ProcessRunner check = new ProcessRunner(Arrays.asList(python.getAbsolutePath(), "-c", PYDANTIC_CHECK),
-				PythonEnv.environment(), null);
-		check.run(line -> tooNew[0] |= "PYDANTIC_TOO_NEW".equals(line.trim()));
-		if (!tooNew[0]) return;
-		listener.log("pydantic 2.14 or newer breaks the BioImage Model Zoo library of this BiaPy version: installing an older one");
-		pip(python, "pydantic<2.14");
 	}
 
 	/** Installs another BiaPy version in the existing Fiji-managed environment (pip updates what changes). */

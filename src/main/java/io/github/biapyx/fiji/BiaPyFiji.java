@@ -29,20 +29,24 @@ public final class BiaPyFiji {
 		String v = p.getProperty("plugin.version", "dev");
 		// Without Maven's "-SNAPSHOT" (development builds): users only need the version number
 		PLUGIN_VERSION = v.startsWith("${") ? "dev" : v.replaceFirst("-SNAPSHOT$", "");
-		BIAPY_VERSION = p.getProperty("biapy.version", "3.7.3");
-		BIAPY_MIN_VERSION = p.getProperty("biapy.min_version", "3.7.3");
+		BIAPY_VERSION = p.getProperty("biapy.version", "3.7.4");
+		BIAPY_MIN_VERSION = p.getProperty("biapy.min_version", "3.7.4");
 	}
 
 	/**
 	 * Why the environment described by {@code info} (the bridge's env_quick) can't be used by the wizard, or null if
-	 * it can. Checked by the interface version of BiaPy's wizard, not BiaPy's own version, so development installs
-	 * work too. Only the interface the plugin was written for is accepted: BiaPy changes it only when the front-ends
-	 * need to adapt.
+	 * it can. Checked by the interface version of BiaPy's wizard: only the interface the plugin was written for is
+	 * accepted (BiaPy changes it only when the front-ends need to adapt). BiaPy's own version must also be at least
+	 * {@link #BIAPY_MIN_VERSION}, as the plugin no longer works around the bugs of older ones (a development install
+	 * reports the last release, so it passes).
 	 */
 	public static String wizardProblem(com.google.gson.JsonObject info) {
 		Integer api = info != null && info.has("wizard_api") && !info.get("wizard_api").isJsonNull()
 				? info.get("wizard_api").getAsInt() : null;
-		if (api != null && api == WIZARD_API) return null;
+		String version = info != null && info.has("biapy_version") && !info.get("biapy_version").isJsonNull()
+				? info.get("biapy_version").getAsString() : null;
+		boolean tooOld = version != null && io.github.biapyx.fiji.env.BiaPyVersions.compare(version, BIAPY_MIN_VERSION) < 0;
+		if (api != null && api == WIZARD_API && !tooOld) return null;
 		if (api != null && api > WIZARD_API)
 			return "this BiaPy version is newer than the plugin supports: update the BiaPy plugin (Help > Update...) "
 					+ "or install an older BiaPy version";

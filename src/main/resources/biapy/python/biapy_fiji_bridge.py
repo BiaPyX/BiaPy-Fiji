@@ -133,22 +133,6 @@ def cmd_env_verify(args):
     except Exception as e:
         info["torch_error"] = "{}: {}".format(type(e).__name__, e)
 
-    # pydantic 2.14+ breaks bioimageio.spec before 0.5.14.3 (every BiaPy release so far): no BioImage Model Zoo
-    # model loads. Installations made by this plugin version avoid it (BiaPyEnvManager.fixPydantic)
-    import importlib.metadata as md
-
-    def version(pkg):
-        try:
-            return tuple(int(x) for x in md.version(pkg).split(".")[:4] if x.isdigit())
-        except Exception:
-            return None
-
-    spec, pydantic = version("bioimageio.spec"), version("pydantic")
-    if spec and pydantic and spec < (0, 5, 14, 3) and pydantic >= (2, 14):
-        info["bmz_warning"] = (
-            "BioImage Model Zoo models can't be loaded: pydantic {} is too new for this BiaPy. Fix it with "
-            "'Reinstall BiaPy' > 'Continue / repair'.".format(md.version("pydantic"))
-        )
     return info
 
 
@@ -157,7 +141,7 @@ def cmd_check_data(args):
     wizard()
     from biapy.wizard.config_builder import to_jsonable
 
-    from biapy_compat import check_folder
+    from biapy.wizard.data_check import check_folder
 
     step("Reading and analyzing the files of the folder . . .")
     return to_jsonable(
@@ -185,7 +169,7 @@ def cmd_preview_data(args):
     workflow, shown after a folder is checked. ``raw`` and ``target`` are folders (either may be empty).
     """
     wizard()
-    from biapy_compat import preview
+    from biapy.wizard.preview import preview
 
     step("Preparing the preview of the images . . .")
     return preview(
@@ -211,7 +195,7 @@ def cmd_find_models(args):
         )
     from biapy.wizard.config_builder import to_jsonable
 
-    from biapy_compat import list_compatible_bmz_models
+    from biapy.models.bmz_search import list_compatible_bmz_models
 
     def entry(info):
         # BiaPy loads Model Zoo models by their nickname (e.g. "wild-whale"), which is the "id" that goes to
@@ -447,11 +431,6 @@ def _model(args, source=None):
     """
     from biapy import BiaPy
 
-    from biapy_compat import load_workflow_from_model
-
-    if not hasattr(BiaPy, "predict"):
-        raise RuntimeError("The BiaPy version installed can't apply a model to an image open in Fiji. Install a newer "
-                           "BiaPy version in the 'Installation' tab.")
     # "gpu": the device chosen (a GPU number, "mps" or "" for the CPU); without it, the one used already or the GPU
     # with most free memory
     key = (args["model"], args["out_dir"], args.get("gpu"))
@@ -463,7 +442,7 @@ def _model(args, source=None):
                 _device_name(device)))
         _applied["device"] = device
         log("Building the model {} . . .".format(args["model"]))
-        _applied["biapy"] = load_workflow_from_model(source or args["model"], name="apply", gpu=device)
+        _applied["biapy"] = BiaPy.load_workflow_from_model(source or args["model"], name="apply", gpu=device)
         _applied["key"] = key
     return _applied["biapy"]
 
@@ -474,7 +453,7 @@ def _device_name(device):
 
 def _model_info(cfg, post_processing):
     """What "Apply model" needs to know of a model: its workflow, the images it takes and what its outputs show."""
-    from biapy_compat import model_2d_on_3d_planes
+    from biapy.engine.check_configuration import model_2d_on_3d_planes
 
     out = {
         "workflow": cfg.PROBLEM.TYPE,
@@ -509,9 +488,9 @@ def cmd_describe_model(args):
     zoo = args.get("zoo")
     download = None
     if zoo:
-        from biapy_compat import zoo_downloads
-
-        files, downloaded, _, cache = zoo_downloads()
+        from biapy.models import BMZ_MODELS_CACHE as cache
+        from biapy.models import bmz_model_files as files
+        from biapy.models import downloaded_bmz_model as downloaded
         try:
             size = sum(f["size"] for f in files(args["model"]))
         except Exception:
@@ -589,9 +568,8 @@ def cmd_load_model(args):
     source, temporary = None, None
     built = _applied["key"] == (args["model"], args["out_dir"], args.get("gpu"))
     if not args["model"].endswith(".pth"):
-        from biapy_compat import zoo_downloads
-
-        _, downloaded, download, _ = zoo_downloads()
+        from biapy.models import download_bmz_model as download
+        from biapy.models import downloaded_bmz_model as downloaded
         kept = downloaded(args["model"]) is not None
     # Built already: downloaded only to keep it now
     if not args["model"].endswith(".pth") and (not built or (args.get("keep") and not kept)):
@@ -632,9 +610,9 @@ def cmd_cache_folders(args):
     """
     from bioimageio.spec import settings
 
-    from biapy_compat import zoo_downloads
+    from biapy.models import BMZ_MODELS_CACHE
 
-    return {"biapy": zoo_downloads()[3], "bioimageio": str(settings.cache_path)}
+    return {"biapy": BMZ_MODELS_CACHE, "bioimageio": str(settings.cache_path)}
 
 
 def cmd_apply_model(args):
@@ -648,15 +626,13 @@ def cmd_apply_model(args):
     import numpy as np
     import pandas as pd
 
-    from biapy_compat import predict
-
     b = _model(args)
     # "planes": a 2D model applied to the slices of a 3D image, which gives 3D outputs
     planes = args.get("planes")
     is3d = b.cfg.PROBLEM.NDIM == "3D" or bool(planes)
     kwargs = {"planes": planes, "anisotropy": args.get("anisotropy")} if planes else {}
     result = {}
-    outputs = predict(b, np.load(args["image"]), output=args["outputs"], progress=lambda d, t: progress(d, t, None),
+    outputs = b.predict(np.load(args["image"]), output=args["outputs"], progress=lambda d, t: progress(d, t, None),
                       **kwargs)
     for key, data in outputs.items():
         if isinstance(data, pd.DataFrame):

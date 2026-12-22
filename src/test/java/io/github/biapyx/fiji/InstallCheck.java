@@ -71,7 +71,6 @@ public class InstallCheck {
 		String wizard = BiaPyFiji.wizardProblem(quick);
 		if (wizard != null) problems.add(wizard);
 		if (verify.has("torch_error")) problems.add("PyTorch doesn't work: " + verify.get("torch_error").getAsString());
-		if (verify.has("bmz_warning")) problems.add(verify.get("bmz_warning").getAsString());
 		try {
 			// Starts the bridge server, which imports BiaPy and bioimageio like the wizard does
 			System.out.println("cache_folders: " + new PythonBridge().call("cache_folders", null, System.out::println));

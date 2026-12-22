@@ -15,7 +15,8 @@ environment. The BiaPy core is a separate repo (`/data2/dfranco/BiaPy`) with its
 3. If a release at least as new as a fix's version is out, purge, and tell the user it was done:
    - Check that the release really includes each fix: `git -C /data2/dfranco/BiaPy show v<X.Y.Z>:<file>`. If it
      doesn't, keep the fix and move its gate to the next release.
-   - Set `biapy.version` and `biapy.min_version` to the new release. Older BiaPy installs are then asked to update.
+   - Set `biapy.version` and `biapy.min_version` to the new release. Older BiaPy installs then count as unsupported
+     (`BiaPyFiji.wizardProblem`) until updated.
    - Delete the fixes it includes from `biapy_compat.py`, and their asserts from `src/test/python/test_bridge.py`. A
      wrapper left with no fixes calls the core directly; if a wrapper has nothing left, make the bridge import the
      core function again.
@@ -47,9 +48,8 @@ The core is the source of truth for wizard logic: data checks, config building, 
 When that logic has a bug:
 1. Fix it in the core repo. The user commits and releases the core themselves; don't wait for a release.
 2. Make the plugin work with the current release through `biapy_compat.py`, never by editing the bridge:
-   - The bridge calls `biapy_compat.build_config`, `biapy_compat.list_compatible_bmz_models` and
-     `biapy_compat.check_folder`. They take the same arguments as the core functions and return the same results.
-     Wrap any other core function the same way.
+   - The bridge calls `biapy_compat.build_config`, which takes the same arguments as the core function and returns
+     the same result. Wrap any other core function the same way (and make the bridge import the wrapper).
    - Gate each fix with `needed(<first release with the fix>)`. Use `NEXT_RELEASE` for fixes made after the last
      release, and `needed(None)` for things not fixed in the core.
    - Once the oldest BiaPy the plugin supports includes a fix, delete it.
@@ -58,7 +58,6 @@ When that logic has a bug:
 
 UI-only changes (Java, `questions.json`) stay in the plugin.
 
-Exception: `RunPanel.mpsConfig` (Java) patches the config for Apple GPUs ("--gpu mps" ran on the CPU in old BiaPy).
 
 ## Apply model
 
@@ -94,11 +93,10 @@ model to an image open in Fiji; `Plugins > BiaPy > Run BiaPy` is the main window
   `gui/ZooModelsDialog` (the search of every workflow and dimensions, grouped by workflow, dimensions and channels;
   kept for the Fiji session). The list of models is `gui/ModelList`, shared with the wizard's zoo model question.
 - Zoo search cache (both searches): `<Fiji>/biapy/cache/bmz_models.json` (~100 KB), the core's
-  `bmz_search.CompatibilityCache` (`cache=`; `biapy_compat._CompatibilityCache` for 3.7.3): the checks of each model
+  `bmz_search.CompatibilityCache` (`cache=`): the checks of each model
   by nickname + `last_modified` + search, dropped when BiaPy's version or blacklist change. A repeated search takes
   ~1 s instead of ~40 s. Covers (scaled to the cards) and emoji are kept in `cache/covers` and `cache/emoji`.
-- Applying shows the patches predicted and the time left: core `predict(progress=)` (for 3.7.3,
-  `biapy_compat.predict` counts `base_workflow`'s tqdm), as the bridge's `progress()` lines; `ModelApplier.apply` makes
+- Applying shows the patches predicted and the time left: core `predict(progress=)`, as the bridge's `progress()` lines; `ModelApplier.apply` makes
   them a fraction of all the slices, shown by the panel's `showProgress` (shared with the download) or, in a macro, by
   `IJ.showProgress`.
 - Step 4, the device: one entry per GPU of the environment check (`EnvMonitor`), Apple's GPU and the CPU; a single
@@ -110,8 +108,7 @@ model to an image open in Fiji; `Plugins > BiaPy > Run BiaPy` is the main window
   with a full message naming the model (`problem(imp, info, name)`; Step 2's line is the short one).
 - Zoo models are downloaded by the plugin, not by bioimageio (which fetches each file whole into memory, so it can't
   report progress, and checks every URL again on each load: ~12 s even when cached): core
-  `biapy.models.download_bmz_model` (+ `bmz_model_files`, `downloaded_bmz_model`, `BMZ_MODELS_CACHE`; copies in
-  `biapy_compat.zoo_downloads` for 3.7.3) streams the files, reporting `DOWNLOAD_PROGRESS:<done> <total>` (the status
+  `biapy.models.download_bmz_model` (+ `bmz_model_files`, `downloaded_bmz_model`, `BMZ_MODELS_CACHE`) streams the files, reporting `DOWNLOAD_PROGRESS:<done> <total>` (the status
   shows the percentage, size and time left), and BiaPy loads the local description (builds in ~1 s instead of ~12 s).
   "Keep a copy on this computer (X MB)" keeps it in the system's cache folder (`pooch.os_cache("biapy")/bmz_models/
   <nickname>`, e.g. ~/.cache/biapy/bmz_models), after confirming the space; otherwise it goes to a temporary folder
@@ -120,24 +117,21 @@ model to an image open in Fiji; `Plugins > BiaPy > Run BiaPy` is the main window
   the bridge prints `DOWNLOAD_KEPT` then (the window shows it kept even if building the model fails after). Ticking
   "keep" for a model loaded already downloads it then (no rebuild). Loading
   the local copy writes nothing in bioimageio's cache (no duplicate). Python runs with `PYTHONUTF8=1`
-  (`PythonEnv.environment`): BiaPy 3.7.3 opens a local description without an encoding, and on Windows (cp1252) the
-  emoji of zoo descriptions failed (UnicodeDecodeError; fixed in the core with encoding="utf-8"). Then `load_model` (`BiaPy.load_workflow_from_model` on "gpu" +
+  (`PythonEnv.environment`): on Windows (cp1252) the emoji of zoo descriptions failed (UnicodeDecodeError) where a
+  file is opened without an encoding. Then `load_model` (`BiaPy.load_workflow_from_model` on "gpu" +
   `workflow.prepare_model()`) and it stays loaded in the server. `describe_model` copies the workflows' rule for
   post-processing (median filter, synapse points); `load_model`'s answer wins. CUDA reads `CUDA_VISIBLE_DEVICES` once
   per process, so a process that built a model on a device can't use another: `load_model` answers
   `{"restart": true}` and the panel restarts the server (`PythonBridge.restartServer`, between commands). `apply_model` runs BiaPy's `predict(image,
-  output=[...])` (in memory: the model is loaded without `result_dir`, so nothing is written; for 3.7.3
-  `biapy_compat.load_workflow_from_model` gives it a temporary results folder and `biapy_compat.predict` reads the
-  outputs from the test's folders there) and returns each
+  output=[...])` (in memory: the model is loaded without `result_dir`, so nothing is written) and returns each
   output: an image as a `.npy` next to the input, (z, y, x, c) in C order (`ModelApplier.readNpy`: uint8/bool 8-bit,
   uint16 16-bit, other numbers 32-bit), the detection points as a table (`columns`, `rows`) and the class as a value.
 - The image goes to Python as a `.npy` file, (z, y, x, c) or (y, x, c), keeping 8/16-bit types (BiaPy's normalization
-  depends on them). BiaPy 3.7.3 transposed 3D images whose Z was not the smallest axis (`biapy_compat.predict`). Only the current frame of a time series is used. A 2D model on a stack: Step 3's "Apply the 2D
+  depends on them). Only the current frame of a time series is used. A 2D model on a stack: Step 3's "Apply the 2D
   model to the stack" (shown for such images) chooses each slice separately (one `apply_model` per slice) or, by
   default, the stack as a volume (one `apply_model` with `planes` ["xy"] or ["xy", "xz", "yz"], and `anisotropy` from
   the image's calibration; core `predict(planes=, anisotropy=)`, `TEST.MODEL_2D_ON_3D`; outputs 3D). The choices are
-  the `planes` of `load_model`/`describe_model` (core `check_configuration.model_2d_on_3d_planes`; `[]` on 3.7.3 via
-  `biapy_compat.model_2d_on_3d_planes`, so slice by slice). Macro: `stack=slices|volume_xy|volume_xyz` (absent =
+  the `planes` of `load_model`/`describe_model` (core `check_configuration.model_2d_on_3d_planes`). Macro: `stack=slices|volume_xy|volume_xyz` (absent =
   slices, as recorded macros did). `ZooModelsDialog.choose(..., stack, ...)` marks the 2D groups for a stack ("a 3D
   model may work better").
 - Step 3, the outputs, depend on the workflow (`ApplyModelPanel.outputs`): `raw` (the model's output), `final`
@@ -153,8 +147,7 @@ model to an image open in Fiji; `Plugins > BiaPy > Run BiaPy` is the main window
   come from the bridge's `_instance_outputs` (core `instance_channel_names`: counts of R, A, E_*, classes), shared with
   the main window's Workflow info; every channel code BiaPy accepts needs a `WorkflowInfoDialog.CHANNELS` text (I and
   We are not predicted). Zoo cards name the channels of sets that aren't the wizard's ("Foreground + Contour + Mask").
-- The bridge writes its lines with `sys.stdout.write`: once a model is loaded, BiaPy 3.7.3's `print` puts the time
-  first in every print of the process (later versions only in BiaPy's own output).
+- The bridge writes its lines with `sys.stdout.write` (to `_STDOUT`: `BiaPy.predict` redirects `sys.stdout`).
 
 ## Wizard decisions
 
@@ -173,13 +166,11 @@ model to an image open in Fiji; `Plugins > BiaPy > Run BiaPy` is the main window
   "Select model") is only for "volumes" and not super-resolution; the test voxel size (Data) is asked for any
   uncalibrated "volumes" test folder, as the planes are chosen later. Conditions on `INPUT` also test `ENABLE` true:
   an unset answer (-1) keeps a question's visibility. Tracking is not asked for either
-  answer. BiaPy 3.7.3 has no `MODEL_2D_ON_3D`: `biapy_compat` turns "stacked_2d_images" into
-  `TEST.ANALIZE_2D_IMGS_AS_3D_STACK` and refuses "volumes" (test folder check and configuration) asking to update
-  BiaPy; it detects the feature by `check_folder`'s `test_input`, as the dev checkout reports 3.7.3.
+  answer.
 - Point size (detection, training; type `point_size`): `detection_point_radius` / `detection_point_radius_z`, "auto" or
   a number (Z empty = "auto"). The core puts these answers into the fingerprints
   (`biapy.wizard.common.answers_into_fingerprints`). "Show the points" draws the radius on full-resolution crops of the
-  training data (`points_crop` of the core preview, added by `biapy_compat.preview` on older releases; drawn by
+  training data (`points_crop` of the core preview; drawn by
   `PointsPreview` as BiaPy paints them) with the radius the plan gives (`estimate_resources` returns the config).
 - Changing the model source, workflow or dimensions forgets the zoo model and its `model_restrictions`.
 - Answers longer than the answer area wrap (`WizardPanel.wrapIfLong`); keep details in the question text or help.
