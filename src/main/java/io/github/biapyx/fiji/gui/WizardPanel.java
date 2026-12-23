@@ -1118,8 +1118,14 @@ public class WizardPanel extends JPanel {
 			zooQuestion = q.index;
 			zooField = field;
 			if (modelsKey().equals(foundModelsKey)) zooModels.fill();
-			else zooModels.clear();
+			else {
+				// The models of the last search for this workflow, dimensions and channels, maybe of an earlier session
+				zooModels.clear();
+				foundModelsKey = modelsKey();
+				for (JsonObject m : ModelList.saved(foundModelsKey)) zooModels.add(m);
+			}
 			p.add(zooModels.view(), BorderLayout.CENTER);
+			ModelList.refreshDownloaded();
 			find.addActionListener(e -> findModels());
 		}
 		return p;
@@ -1360,7 +1366,7 @@ public class WizardPanel extends JPanel {
 		if (channels.equals("all")) args.addProperty("nchannels", channels);
 		else args.addProperty("nchannels", Integer.parseInt(channels));
 		args.addProperty("cache", ModelList.SEARCH_CACHE.getAbsolutePath());
-		foundModelsKey = modelsKey();
+		String key = foundModelsKey = modelsKey();
 		zooModels.clear();
 		final String[] progress = { "" };
 		runBridge("Searching for compatible models . . .", "find_models", args, line -> {
@@ -1378,6 +1384,7 @@ public class WizardPanel extends JPanel {
 			}
 			busyLabel.setText(progress[0] + ", " + zooModels.size() + " compatible");
 		}, res -> {
+			if (res.has("models")) ModelList.save(key, res.getAsJsonArray("models"));
 			if (zooModels.size() == 0) noModelsFound();
 		});
 	}

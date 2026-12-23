@@ -42,7 +42,7 @@ public class PythonBridge {
 	/** Commands run by the server: the ones that need BiaPy imported (the model of "Apply model" stays loaded in it). */
 	private static final Set<String> SERVED = new HashSet<>(
 			Arrays.asList("check_data", "preview_data", "find_models", "build_config", "read_config", "citations",
-					"estimate_resources", "workflow_info", "cache_folders", "describe_model", "load_model", "apply_model"));
+					"estimate_resources", "workflow_info", "cache_folders", "downloaded_models", "describe_model", "load_model", "apply_model"));
 
 	private static final Gson GSON = new Gson();
 	/** The server runs one command at a time (not Server.class, which cancel() needs meanwhile). */

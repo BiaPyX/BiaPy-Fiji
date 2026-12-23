@@ -91,11 +91,16 @@ model to an image open in Fiji; `Plugins > BiaPy > Run BiaPy` is the main window
   the field from the file browser) or "BioImage
   Model Zoo", a zoo model chosen in
   `gui/ZooModelsDialog` (the search of every workflow and dimensions, grouped by workflow, dimensions and channels;
-  kept for the Fiji session). The list of models is `gui/ModelList`, shared with the wizard's zoo model question.
+  shown from the last search until "Search again"). The list of models is `gui/ModelList`, shared with the wizard's zoo model question.
 - Zoo search cache (both searches): `<Fiji>/biapy/cache/bmz_models.json` (~100 KB), the core's
   `bmz_search.CompatibilityCache` (`cache=`): the checks of each model
   by nickname + `last_modified` + search, dropped when BiaPy's version or blacklist change. A repeated search takes
-  ~1 s instead of ~40 s. Covers (scaled to the cards) and emoji are kept in `cache/covers` and `cache/emoji`.
+  ~1 s instead of ~40 s. The models each search found (wizard: per `modelsKey`; dialog: "all") are saved in
+  `cache/bmz_found.json` (`ModelList.saved`/`save`) and listed before "Find models" is clicked. `ModelList.add` rebuilds
+  the cards once per 400 ms (rebuilding them for each model took ~48 s for 96 cached models). Models kept on this computer
+  (bridge `downloaded_models`: complete downloads in BiaPy's folder, asked each time a list is shown, and
+  `ModelList.markDownloaded` on DOWNLOAD_KEPT) get a green "Downloaded" badge; "Sort: Downloaded first" puts them, and their
+  groups, first (stable sorts: the default order otherwise). Covers (scaled to the cards) and emoji are kept in `cache/covers` and `cache/emoji`.
 - Applying shows the patches predicted and the time left: core `predict(progress=)`, as the bridge's `progress()` lines; `ModelApplier.apply` makes
   them a fraction of all the slices, shown by the panel's `showProgress` (shared with the download) or, in a macro, by
   `IJ.showProgress`.

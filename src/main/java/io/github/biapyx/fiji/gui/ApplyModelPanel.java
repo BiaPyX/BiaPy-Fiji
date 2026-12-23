@@ -912,6 +912,7 @@ public class ApplyModelPanel extends JPanel {
 			if (line.equals("DOWNLOAD_KEPT") && loadedInfo != null && loadedInfo.has("download")) {
 				JsonObject download = loadedInfo.getAsJsonObject("download");
 				download.addProperty("saved", true);
+				ModelList.markDownloaded(model);
 				SwingUtilities.invokeLater(() -> showKeep(download));
 			} else if (line.startsWith("DOWNLOAD_PROGRESS:")) {
 				String[] v = line.substring("DOWNLOAD_PROGRESS:".length()).trim().split(" ");

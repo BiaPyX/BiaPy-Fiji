@@ -615,6 +615,14 @@ def cmd_cache_folders(args):
     return {"biapy": BMZ_MODELS_CACHE, "bioimageio": str(settings.cache_path)}
 
 
+def cmd_downloaded_models(args):
+    """Nicknames of the zoo models kept on this computer: complete downloads in BiaPy's folder (cmd_cache_folders)."""
+    from biapy.models import BMZ_MODELS_CACHE, downloaded_bmz_model
+
+    names = os.listdir(BMZ_MODELS_CACHE) if os.path.isdir(BMZ_MODELS_CACHE) else []
+    return {"models": sorted(n for n in names if downloaded_bmz_model(n))}
+
+
 def cmd_apply_model(args):
     """
     Applies the model of cmd_load_model to an image (a .npy file, "image": (y, x, c) in 2D, (z, y, x, c) in 3D or
@@ -663,6 +671,7 @@ COMMANDS = {
     "read_config": cmd_read_config,
     "citations": cmd_citations,
     "cache_folders": cmd_cache_folders,
+    "downloaded_models": cmd_downloaded_models,
     "describe_model": cmd_describe_model,
     "load_model": cmd_load_model,
     "apply_model": cmd_apply_model,

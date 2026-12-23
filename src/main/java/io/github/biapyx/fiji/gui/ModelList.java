@@ -53,6 +53,89 @@ final class ModelList {
 	/** Where the zoo search keeps its checks (the bridge's find_models "cache"), so the next search is fast. */
 	static final java.io.File SEARCH_CACHE = new java.io.File(io.github.biapyx.fiji.env.PythonEnv.getManagedRoot(),
 			"cache/bmz_models.json");
+	/** The models of the last complete search of each kind (its key), shown before "Find models" is clicked. */
+	private static final java.io.File SAVED = new java.io.File(io.github.biapyx.fiji.env.PythonEnv.getManagedRoot(),
+			"cache/bmz_found.json");
+
+	/** The models the last complete search with this key found (empty if none). */
+	static synchronized List<JsonObject> saved(String key) {
+		List<JsonObject> out = new ArrayList<>();
+		try (java.io.Reader r = new java.io.InputStreamReader(new java.io.FileInputStream(SAVED), java.nio.charset.StandardCharsets.UTF_8)) {
+			JsonElement all = com.google.gson.JsonParser.parseReader(r);
+			if (all.isJsonObject() && all.getAsJsonObject().has(key))
+				for (JsonElement m : all.getAsJsonObject().getAsJsonArray(key)) out.add(m.getAsJsonObject());
+		} catch (Exception e) {
+			// No search saved yet, or not readable: "Find models" searches
+		}
+		return out;
+	}
+
+	static synchronized void save(String key, com.google.gson.JsonArray models) {
+		JsonObject all = new JsonObject();
+		try (java.io.Reader r = new java.io.InputStreamReader(new java.io.FileInputStream(SAVED), java.nio.charset.StandardCharsets.UTF_8)) {
+			JsonElement read = com.google.gson.JsonParser.parseReader(r);
+			if (read.isJsonObject()) all = read.getAsJsonObject();
+		} catch (Exception e) {
+			// Written anew
+		}
+		all.add(key, models);
+		java.io.File tmp = new java.io.File(SAVED.getPath() + ".tmp");
+		if (!SAVED.getParentFile().isDirectory() && !SAVED.getParentFile().mkdirs()) return;
+		try (java.io.Writer w = new java.io.OutputStreamWriter(new java.io.FileOutputStream(tmp), java.nio.charset.StandardCharsets.UTF_8)) {
+			w.write(all.toString());
+		} catch (java.io.IOException e) {
+			return;
+		}
+		try {
+			java.nio.file.Files.move(tmp.toPath(), SAVED.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+		} catch (java.io.IOException e) {
+			// The next search saves it again
+		}
+	}
+
+	/** Nicknames of the zoo models kept on this computer (the bridge's downloaded_models). */
+	private static final java.util.Set<String> DOWNLOADED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+	/** The lists shown, rebuilt when DOWNLOADED changes. */
+	private static final java.util.Set<ModelList> LISTS = java.util.Collections
+			.newSetFromMap(new java.util.WeakHashMap<ModelList, Boolean>());
+
+	private static boolean isDownloaded(JsonObject m) {
+		return m.has("nickname") && DOWNLOADED.contains(m.get("nickname").getAsString());
+	}
+
+	/** Asks Python, in the background, which models are kept on this computer (the user may delete them anytime). */
+	static void refreshDownloaded() {
+		Thread t = new Thread(() -> {
+			java.util.Set<String> now = new java.util.HashSet<>();
+			try {
+				for (JsonElement e : new io.github.biapyx.fiji.env.PythonBridge().call("downloaded_models", null, null)
+						.getAsJsonArray("models"))
+					now.add(e.getAsString());
+			} catch (Exception e) {
+				return; // no badges until it can be asked
+			}
+			if (now.equals(DOWNLOADED)) return;
+			DOWNLOADED.retainAll(now);
+			DOWNLOADED.addAll(now);
+			refillAll();
+		}, "BiaPy-downloaded-models");
+		t.setDaemon(true);
+		t.start();
+	}
+
+	/** A model just kept on this computer by "Apply model". */
+	static void markDownloaded(String nickname) {
+		if (DOWNLOADED.add(nickname)) refillAll();
+	}
+
+	private static void refillAll() {
+		SwingUtilities.invokeLater(() -> {
+			synchronized (LISTS) {
+				for (ModelList l : LISTS) l.fill();
+			}
+		});
+	}
+
 	/** Where the covers of the models are kept, at the size of the cards. */
 	private static final java.io.File COVERS_DIR = new java.io.File(io.github.biapyx.fiji.env.PythonEnv.getManagedRoot(),
 			"cache/covers");
@@ -64,7 +147,12 @@ final class ModelList {
 	private final Consumer<JsonObject> select;
 	private final JPanel cards = new WidthTrackingPanel();
 	private final JTextField words = new JTextField(16);
+	private static final String SORT_DEFAULT = "Default", SORT_DOWNLOADED = "Downloaded first";
+	private final javax.swing.JComboBox<String> sort = new javax.swing.JComboBox<>(new String[] { SORT_DEFAULT, SORT_DOWNLOADED });
 	private final JPanel view = new JPanel(new BorderLayout(0, 4));
+	// A search with its checks cached finds every model within a second: rebuilding the cards for each one kept the
+	// EDT busy for tens of seconds, so the models found meanwhile are shown together
+	private final javax.swing.Timer refill = new javax.swing.Timer(400, e -> fill());
 
 	/**
 	 * @param title of the box around the list
@@ -79,10 +167,20 @@ final class ModelList {
 		this.order = order;
 		this.selected = selected;
 		this.select = select;
+		refill.setRepeats(false);
+		synchronized (LISTS) {
+			LISTS.add(this);
+		}
 		words.setToolTipText("<html>Search the models: words separated by spaces, e.g. <i>cellpose dino</i>. Only the models "
 				+ "with all of them in their nickname, name or tags are shown (upper or lower case does not matter)</html>");
 		JPanel searchRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
 		searchRow.setOpaque(false);
+		sort.setToolTipText("<html>Order of the models in each group. <i>Downloaded first</i>: the models with a copy on this "
+				+ "computer first, and their groups first</html>");
+		sort.addActionListener(e -> fill());
+		searchRow.add(new JLabel("Sort:"));
+		searchRow.add(sort);
+		searchRow.add(javax.swing.Box.createHorizontalStrut(8));
 		searchRow.add(new JLabel(MAGNIFIER));
 		searchRow.add(words);
 		cards.setLayout(new BoxLayout(cards, BoxLayout.Y_AXIS));
@@ -120,7 +218,7 @@ final class ModelList {
 
 	void add(JsonObject m) {
 		models.add(m);
-		fill();
+		if (!refill.isRunning()) refill.start();
 	}
 
 	int size() {
@@ -166,6 +264,7 @@ final class ModelList {
 
 	/** Shows the models that match the search, as cards under the header of their group. */
 	void fill() {
+		refill.stop();
 		cards.removeAll();
 		String search = words.getText();
 		List<JsonObject> sorted = new ArrayList<>();
@@ -182,6 +281,17 @@ final class ModelList {
 		boolean grouped = sizes.keySet().stream().anyMatch(r -> !r.isEmpty());
 		String noGroup = sorted.stream().anyMatch(ModelList::is2dOn3d) ? "3D models" : "Other";
 		sorted.sort(order);
+		if (SORT_DOWNLOADED.equals(sort.getSelectedItem())) {
+			// Stable sorts: the groups keep their order among them, and the models theirs
+			java.util.Map<String, Integer> groupIndex = new java.util.HashMap<>();
+			java.util.Set<String> withDownloaded = new java.util.HashSet<>();
+			for (JsonObject m : sorted) {
+				groupIndex.putIfAbsent(group.apply(m), groupIndex.size());
+				if (isDownloaded(m)) withDownloaded.add(group.apply(m));
+			}
+			sorted.sort(Comparator.comparing((JsonObject m) -> !withDownloaded.contains(group.apply(m)))
+					.thenComparing(m -> groupIndex.get(group.apply(m))).thenComparing(m -> !isDownloaded(m)));
+		}
 		String current = null;
 		for (JsonObject m : sorted) {
 			String g = group.apply(m);
@@ -231,6 +341,20 @@ final class ModelList {
 		emoji.setBorder(BorderFactory.createEmptyBorder(0, 5, 0, 0));
 		EmojiIcons.load(m.has("nickname_icon") ? m.get("nickname_icon").getAsString() : "", 16, emoji);
 		titleRow.add(emoji);
+		if (isDownloaded(m)) {
+			JLabel local = new JLabel("Downloaded");
+			local.setFont(local.getFont().deriveFont(Font.BOLD, 10f));
+			local.setForeground(BiaPyFiji.WHITE);
+			local.setBackground(BiaPyFiji.GREEN);
+			local.setOpaque(true);
+			local.setBorder(BorderFactory.createEmptyBorder(1, 6, 1, 6));
+			local.setToolTipText("A copy of this model is kept on this computer: it is not downloaded again");
+			JPanel gap = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+			gap.setOpaque(false);
+			gap.setBorder(BorderFactory.createEmptyBorder(1, 8, 0, 0));
+			gap.add(local);
+			titleRow.add(gap);
+		}
 		if (isSelected) {
 			JLabel sel = new JLabel("  (selected)");
 			sel.setFont(sel.getFont().deriveFont(Font.PLAIN, 12f));

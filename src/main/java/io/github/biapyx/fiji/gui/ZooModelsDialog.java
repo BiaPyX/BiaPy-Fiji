@@ -29,7 +29,7 @@ import io.github.biapyx.fiji.env.PythonEnv;
 
 /**
  * The models of the BioImage Model Zoo that BiaPy can use, of every workflow and dimensions (grouped by them), to
- * choose one for "Apply model". The search takes minutes, so its models are kept for the Fiji session.
+ * choose one for "Apply model". The models of the last search are shown until the user searches again.
  */
 final class ZooModelsDialog extends JDialog {
 
@@ -37,6 +37,8 @@ final class ZooModelsDialog extends JDialog {
 	private static ZooModelsDialog dialog;
 	/** Models found so far, kept while Fiji is open. */
 	private static final List<JsonObject> FOUND = new ArrayList<>();
+	/** The key of this search (every workflow and dimensions) among the saved ones (ModelList.saved). */
+	private static final String SAVED_KEY = "all";
 
 	private Consumer<JsonObject> onSelect;
 	/** The image of "Apply model" is a stack: the groups of 2D models say they are applied to its slices. */
@@ -60,6 +62,7 @@ final class ZooModelsDialog extends JDialog {
 			dialog.stack = stack;
 			dialog.list.fill();
 		}
+		ModelList.refreshDownloaded();
 		dialog.setVisible(true);
 		dialog.toFront();
 		if (FOUND.isEmpty() && dialog.searching == null) dialog.search();
@@ -100,6 +103,7 @@ final class ZooModelsDialog extends JDialog {
 					setVisible(false);
 					if (onSelect != null) onSelect.accept(m);
 				});
+		if (FOUND.isEmpty()) FOUND.addAll(ModelList.saved(SAVED_KEY));
 		for (JsonObject m : FOUND) list.add(m);
 		JPanel top = new JPanel(new BorderLayout(8, 0));
 		top.setBorder(BorderFactory.createEmptyBorder(8, 10, 6, 10));
@@ -131,7 +135,7 @@ final class ZooModelsDialog extends JDialog {
 		setContentPane(content);
 		setSize(new Dimension(760, 640));
 		setLocationRelativeTo(owner);
-		status.setText(FOUND.isEmpty() ? " " : FOUND.size() + " models found");
+		status.setText(FOUND.isEmpty() ? " " : FOUND.size() + " models found in the last search");
 	}
 
 	private void search() {
@@ -154,7 +158,8 @@ final class ZooModelsDialog extends JDialog {
 		new Thread(() -> {
 			String error = null;
 			try {
-				bridge.call("find_models", args, line -> SwingUtilities.invokeLater(() -> progress(line)));
+				JsonObject res = bridge.call("find_models", args, line -> SwingUtilities.invokeLater(() -> progress(line)));
+				if (res != null && res.has("models")) ModelList.save(SAVED_KEY, res.getAsJsonArray("models"));
 			} catch (InterruptedException e) {
 				error = "";
 			} catch (Exception e) {
