@@ -65,6 +65,8 @@ public class ApplyModelWindow extends JFrame {
 		boolean now = "ok".equals(info.get("_state").getAsString()) && BiaPyFiji.wizardSupported(info);
 		tabs.setEnabledAt(APPLY, now);
 		tabs.setToolTipTextAt(APPLY, now ? null : "Install BiaPy first (Installation tab)");
+		// A check in progress (e.g. "Refresh") is no change: the tab shown only changes when the result does
+		if ("checking".equals(info.get("_state").getAsString())) return;
 		if (now != ready) tabs.setSelectedIndex(now ? APPLY : INSTALL);
 		ready = now;
 	}
