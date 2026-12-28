@@ -17,6 +17,10 @@ public class BiaPyEnvManager {
 	static final String PYTHON_VERSION = "3.11";
 	/** CUDA wheels used on Windows, where PyPI only ships CPU builds of PyTorch. */
 	private static final String TORCH_CUDA_INDEX = "https://download.pytorch.org/whl/cu128";
+	// torch 2.16 removed torch.jit.interface, which the timm BiaPy 3.7.4 pins (1.0.14) uses on import: BiaPy can't import
+	// its models with it. Every pip call that may install torch gets this range.
+	// shortcut: only for BiaPy <= 3.7.4 (3.7.5 pins timm 1.0.32): back to ">=2.9,<3" once biapy.min_version is 3.7.5
+	private static final String TORCH_RANGE = ">=2.9,<2.16";
 
 	/** Receives the installation progress. Fractions are in [0, 1], or -1 when unknown. */
 	public interface Listener {
@@ -120,14 +124,14 @@ public class BiaPyEnvManager {
 
 		if (cudaTorch) {
 			listener.step(++s, total, steps.get(s));
-			pip(python, "torch", "torchvision", "--index-url", TORCH_CUDA_INDEX);
+			pip(python, "torch" + TORCH_RANGE, "torchvision", "--index-url", TORCH_CUDA_INDEX);
 		}
 		if (condaTorch) {
 			listener.step(++s, total, steps.get(s));
 			listener.task(-1, "Installing PyTorch from conda-forge . . .");
-			// shortcut: same ranges as BiaPy's pyproject (3.7.1+), update both together
+			// shortcut: same ranges as BiaPy's pyproject (3.7.1+) and TORCH_RANGE, update them together
 			int code = runMicromamba(root, micromamba, listener::log, "install", "-p",
-					PythonEnv.getManagedEnvDir().getAbsolutePath(), "-c", "conda-forge", "pytorch>=2.9,<3",
+					PythonEnv.getManagedEnvDir().getAbsolutePath(), "-c", "conda-forge", "pytorch" + TORCH_RANGE,
 					"torchvision>=0.24,<1", "numba>=0.59", "--yes");
 			checkCancelled();
 			if (code != 0) throw new IllegalStateException("micromamba could not install PyTorch (exit code " + code
@@ -142,7 +146,8 @@ public class BiaPyEnvManager {
 	/** pip install of a version of the list (see {@link BiaPyVersions#requirement}). */
 	private void installBiaPy(File python, String version) throws Exception {
 		String requirement = BiaPyVersions.requirement(version);
-		pip(python, requirement);
+		// The range also replaces a torch 2.16+ that an earlier installation left (pip keeps what satisfies BiaPy)
+		pip(python, requirement, "torch" + TORCH_RANGE);
 		// The development version has the number of the release it leads to: pip does not replace an installation
 		// with the same number (from the development version to that release, or the other way), so BiaPy itself
 		// (not its dependencies) is installed again

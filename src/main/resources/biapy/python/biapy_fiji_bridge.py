@@ -120,7 +120,7 @@ def cmd_env_quick(args):
 def cmd_env_verify(args):
     """
     Slower check run in the background after env_quick: imports PyTorch to confirm it works and whether it can
-    use the GPU.
+    use the GPU, and BiaPy's models (which import most of BiaPy's dependencies).
     """
     info = {}
     try:
@@ -132,7 +132,13 @@ def cmd_env_verify(args):
         info["mps_available"] = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
     except Exception as e:
         info["torch_error"] = "{}: {}".format(type(e).__name__, e)
-
+        return info
+    # Their dependencies (e.g. timm) may not work with the PyTorch installed: then nothing that uses a model does
+    try:
+        import biapy.models  # noqa: F401
+    except Exception as e:
+        info["torch_error"] = "BiaPy's models can't be imported with PyTorch {} ({}: {})".format(
+            torch.__version__, type(e).__name__, e)
     return info
 
 

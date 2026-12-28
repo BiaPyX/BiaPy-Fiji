@@ -76,7 +76,12 @@ public class PythonBridge {
 			throw new BridgeException("BiaPy Python environment not found. Install it from the HOME tab.");
 		String resultLine = SERVED.contains(command) ? callServer(command, args, log) : callProcess(command, args, log);
 		JsonObject res = JsonParser.parseString(resultLine).getAsJsonObject();
-		if (!res.get("ok").getAsBoolean()) throw new BridgeException(res.get("error").getAsString());
+		if (!res.get("ok").getAsBoolean()) {
+			// The popups show only the last line: the whole traceback is what a bug report needs
+			if (res.has("traceback") && !res.get("traceback").isJsonNull())
+				ij.IJ.log("[BiaPy] '" + command + "' failed:\n" + res.get("traceback").getAsString());
+			throw new BridgeException(res.get("error").getAsString());
+		}
 		JsonElement r = res.get("result");
 		return r == null || r.isJsonNull() ? new JsonObject() : r.getAsJsonObject();
 	}

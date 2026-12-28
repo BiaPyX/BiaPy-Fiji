@@ -21,6 +21,7 @@ environment. The BiaPy core is a separate repo (`/data2/dfranco/BiaPy`) with its
      wrapper left with no fixes calls the core directly; if a wrapper has nothing left, make the bridge import the
      core function again.
    - Set `NEXT_RELEASE` to the release after the new one, for future fixes.
+   - From 3.7.5 on (timm 1.0.32, which works with torch 2.16): set `BiaPyEnvManager.TORCH_RANGE` back to `>=2.9,<3`.
    - Run the tests below and rebuild.
 
 ## Layout
