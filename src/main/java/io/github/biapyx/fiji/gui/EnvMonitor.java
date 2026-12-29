@@ -8,7 +8,6 @@ import javax.swing.SwingUtilities;
 
 import com.google.gson.JsonObject;
 
-import ij.IJ;
 import io.github.biapyx.fiji.BiaPyFiji;
 import io.github.biapyx.fiji.env.PythonBridge;
 import io.github.biapyx.fiji.env.PythonEnv;
@@ -71,7 +70,9 @@ public final class EnvMonitor {
 			try {
 				info = new PythonBridge().call("env_quick", null, null);
 			} catch (Exception e) {
-				IJ.log("[BiaPy] Could not query the Python environment: " + e.getMessage());
+				// A failure of the bridge is in the Log window already, with its output
+				if (!(e instanceof PythonBridge.BridgeException))
+					io.github.biapyx.fiji.env.ErrorLog.report("Querying the Python environment", null, e.toString());
 				publishEnv(check, null, "broken");
 				return;
 			}
@@ -93,7 +94,11 @@ public final class EnvMonitor {
 			try {
 				JsonObject v = new PythonBridge().call("env_verify", null, null);
 				for (String k : v.keySet()) verified.add(k, v.get(k));
-				if (v.has("torch_error")) state = "broken";
+				if (v.has("torch_error")) {
+					state = "broken";
+					io.github.biapyx.fiji.env.ErrorLog.report("BiaPy's environment check", null, v.has("torch_traceback")
+							? v.get("torch_traceback").getAsString() : v.get("torch_error").getAsString());
+				}
 				else if (verified.getAsJsonArray("gpus").size() > 0 && !v.get("cuda_available").getAsBoolean())
 					verified.addProperty("gpu_warning", "PyTorch cannot use the GPU (it may be a CPU-only build): "
 							+ "BiaPy would run on CPU. Reinstall BiaPy to get the GPU version.");

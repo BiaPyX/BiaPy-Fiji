@@ -277,6 +277,10 @@ version) and on PRs touching `env/`.
   folder) take a file dropped from the system's file browser: `UiUtils.acceptFileDrops`, the same as their Browse
   button. It takes a file list and a `text/uri-list` (some Linux file managers), and hands text to the field's own
   handler.
+- Errors of BiaPy go to Fiji's Log window, shown in front (`env/ErrorLog.report`): the popups only have the last line.
+  `PythonBridge.call` does it for every failed command (the last 200 lines Python printed, without progress lines,
+  and the traceback, or the exit code of a crash), `EnvMonitor` for a broken environment (`torch_traceback` of
+  env_verify) and `JobPanel` for a failed job (the end of its output). New ways of running BiaPy must do the same.
 - The user commits and pushes; don't commit unless asked.
 - Comments explain why, not history.
 - User-visible text is in American English, as BiaPy's (analyze, normalize, color, center, labeled, gray, canceled).

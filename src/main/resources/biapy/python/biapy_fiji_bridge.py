@@ -132,6 +132,7 @@ def cmd_env_verify(args):
         info["mps_available"] = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
     except Exception as e:
         info["torch_error"] = "{}: {}".format(type(e).__name__, e)
+        info["torch_traceback"] = traceback.format_exc()
         return info
     # Their dependencies (e.g. timm) may not work with the PyTorch installed: then nothing that uses a model does
     try:
@@ -139,6 +140,7 @@ def cmd_env_verify(args):
     except Exception as e:
         info["torch_error"] = "BiaPy's models can't be imported with PyTorch {} ({}: {})".format(
             torch.__version__, type(e).__name__, e)
+        info["torch_traceback"] = traceback.format_exc()
     return info
 
 

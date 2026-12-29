@@ -44,6 +44,9 @@ public class PythonBridge {
 			Arrays.asList("check_data", "preview_data", "find_models", "build_config", "read_config", "citations",
 					"estimate_resources", "workflow_info", "cache_folders", "downloaded_models", "describe_model", "load_model", "apply_model"));
 
+	/** Lines that only report progress or models found, left out of the error reports. */
+	private static final java.util.regex.Pattern PROGRESS_LINE = java.util.regex.Pattern
+			.compile("\\s*(" + PROGRESS_PREFIX + "|MODEL_FOUND:|MODEL_PROGRESS:|DOWNLOAD_PROGRESS:)");
 	private static final Gson GSON = new Gson();
 	/** The server runs one command at a time (not Server.class, which cancel() needs meanwhile). */
 	private static final java.util.concurrent.locks.ReentrantLock SERVER_CALLS = new java.util.concurrent.locks.ReentrantLock();
@@ -74,13 +77,28 @@ public class PythonBridge {
 	public JsonObject call(String command, JsonObject args, Consumer<String> log) throws Exception {
 		if (!PythonEnv.pythonExists())
 			throw new BridgeException("BiaPy Python environment not found. Install it from the HOME tab.");
-		String resultLine = SERVED.contains(command) ? callServer(command, args, log) : callProcess(command, args, log);
+		// What Python printed, for the Log window if the command fails (not the progress lines)
+		ErrorLog.Tail output = new ErrorLog.Tail();
+		Consumer<String> lines = line -> {
+			if (!PROGRESS_LINE.matcher(line).lookingAt()) output.accept(line);
+			if (log != null) log.accept(line);
+		};
+		String what = "BiaPy's '" + command + "'";
+		String resultLine;
+		try {
+			resultLine = SERVED.contains(command) ? callServer(command, args, lines) : callProcess(command, args, lines);
+		} catch (BridgeException e) { // the process stopped without answering (e.g. a crash): its output says why
+			ErrorLog.report(what, output, e.getMessage());
+			throw e;
+		}
 		JsonObject res = JsonParser.parseString(resultLine).getAsJsonObject();
 		if (!res.get("ok").getAsBoolean()) {
-			// The popups show only the last line: the whole traceback is what a bug report needs
-			if (res.has("traceback") && !res.get("traceback").isJsonNull())
-				ij.IJ.log("[BiaPy] '" + command + "' failed:\n" + res.get("traceback").getAsString());
-			throw new BridgeException(res.get("error").getAsString());
+			String error = res.get("error").getAsString();
+			// The bridge prints the traceback before its result; the result has it too
+			boolean printed = output.contains("Traceback (most recent call last)");
+			ErrorLog.report(what, output, printed || !res.has("traceback") || res.get("traceback").isJsonNull() ? error
+					: res.get("traceback").getAsString());
+			throw new BridgeException(error);
 		}
 		JsonElement r = res.get("result");
 		return r == null || r.isJsonNull() ? new JsonObject() : r.getAsJsonObject();

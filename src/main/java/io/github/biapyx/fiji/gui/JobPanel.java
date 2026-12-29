@@ -102,6 +102,8 @@ public class JobPanel extends JPanel {
 	private final JButton closeBtn = UiUtils.secondaryButton("Close tab",
 			"Close this tab (asks first; a running job is stopped). Its results stay in its folder");
 	private final OutputBox console = new OutputBox("Show BiaPy output", "Hide BiaPy output", 220);
+	/** The end of BiaPy's output, for the Log window if the job fails. */
+	private final io.github.biapyx.fiji.env.ErrorLog.Tail outputTail = new io.github.biapyx.fiji.env.ErrorLog.Tail();
 	private final TrainingMonitor monitor;
 	/** Null when the job does not test. */
 	private final TestPredictions testPredictions;
@@ -395,11 +397,13 @@ public class JobPanel extends JPanel {
 			try {
 				code = runner.run(line -> {
 					console.append(line);
+					outputTail.accept(line);
 					monitor.outputLine(line);
 					SwingUtilities.invokeLater(() -> parse(line));
 				});
 			} catch (Exception e) {
 				console.append("ERROR: " + e.getMessage());
+				outputTail.accept("ERROR: " + e);
 			}
 			final int fc = code;
 			SwingUtilities.invokeLater(() -> finished(fc));
@@ -465,6 +469,7 @@ public class JobPanel extends JPanel {
 			}
 		} else if (status == Status.FAILED) {
 			phaseLabel.setText("BiaPy ended with errors (exit code " + code + "). Check the output below.");
+			io.github.biapyx.fiji.env.ErrorLog.report("The job '" + jobName + "'", outputTail, "exit code " + code);
 			phaseLabel.setForeground(BiaPyFiji.RED);
 			console.setOutputVisible(true); // the error is in the output
 		} else {
